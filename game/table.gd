@@ -10,6 +10,7 @@ const Sound = preload("res://game/sound.gd")
 const Save = preload("res://game/save.gd")
 const Story = preload("res://game/story.gd")
 const Atlas = preload("res://game/atlas.gd")
+const PREVIEW_SECONDS := 10.
 const WELCOME := "从白帆港画出第一段航向。每次最远 2.5 海里。"
 var story := Story.new()
 var speaker := 0
@@ -26,6 +27,12 @@ var chart := Chart.new()
 var desk := Desk.new()
 var hud := Hud.new()
 var hand := Hand.new()
+var tray := preload("res://game/ship_tray.gd").new()
+var exchange := preload("res://ui/exchange.gd").new()
+var discard_page := 0
+var previewing := false
+var _preview_focus := false
+var _thunder := false
 var travelling := false
 var cruising := false
 var travel_progress := 0.
@@ -48,6 +55,7 @@ var audio_on := true
 var tool := 0
 var modal := ""
 var message := WELCOME
+var action_result := ""
 var save_warning := ""
 var _protect_save := false
 var _mark_at := Vector2.ZERO
@@ -63,6 +71,7 @@ func _ready() -> void:
 		crew = prefs.get("crew", 0)
 		sponsor = prefs.get("sponsor", false)
 		audio_on = prefs.get("sound", true)
+		desk.watch.soft = prefs.get("soft_light", false)
 		message = str(prefs.get("message", WELCOME))
 		story.restore(prefs.get("story", {}))
 	if story.inland():
@@ -95,6 +104,10 @@ func _ready() -> void:
 	art.v = v
 	desk.camera.add_child(hand)
 	hand.setup(desk.camera, art)
+	desk.camera.add_child(tray)
+	tray.setup(desk.camera)
+	add_child(exchange)
+	exchange.setup(self)
 	if v.phase == "sailing":
 		chart.route = nav.route
 		tool = 7 if story.pending else 0
@@ -117,6 +130,7 @@ func _refresh(persist := true) -> void:
 	chart.queue_redraw()
 	desk.redraw()
 	hud.queue_redraw()
+	_sync_tray()
 	hand.update_cards(
 		(
 			v.phase == "sailing"
@@ -130,6 +144,31 @@ func _refresh(persist := true) -> void:
 		_checkpoint()
 
 
+func _sync_tray() -> void:
+	tray.visible = (
+		not story.inland()
+		and not hidden_ui
+		and not desk.inspecting
+		and not travelling
+		and not previewing
+		and modal == ""
+		and v.phase in ["port", "sailing"]
+	)
+	if not tray.visible:
+		return
+	if v.phase == "port":
+		var crew_stats: Dictionary = v.CREWS[crew]
+		var extra := 2 if v.large_hull else 0
+		var hull: int = crew_stats.hull + extra
+		var food: int = crew_stats.food + extra + bonus()
+		var hold: int = crew_stats.capacity + extra * 2 + 2 * v.level
+		tray.sync(hull, hull, food, food, 0, hold, v.coins, 2, 0, true)
+	else:
+		tray.sync(
+			v.hull, v.max_hull, v.food, v.max_food, v.loot, v.capacity, v.coins, v.ap, v.reserved()
+		)
+
+
 func _checkpoint() -> void:
 	if not _protect_save:
 		var ok := save.write(
@@ -139,6 +178,7 @@ func _checkpoint() -> void:
 			{
 				"crew": crew,
 				"sound": audio_on,
+				"soft_light": desk.watch.soft,
 				"sponsor": sponsor,
 				"message": message,
 				"story": story.pack()
@@ -227,11 +267,15 @@ func on_sheet(p: Vector2) -> bool:
 
 
 func _input(event: InputEvent) -> void:
-	if travelling:
+	if travelling or previewing:
 		_travel_input(event)
 		return
+	if modal == "exchange" and exchange.handle(event):
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_ESCAPE:
+		if event.keycode == KEY_E and modal == "exchange":
+			act("back")
+		elif event.keycode == KEY_ESCAPE:
 			if _drag != -1:
 				_drag = -1
 				_refresh(false)
@@ -256,6 +300,8 @@ func _input(event: InputEvent) -> void:
 			)
 		elif hidden_ui or desk.inspecting:
 			return
+		elif event.keycode == KEY_E and not story.inland():
+			act("tray_cargo")
 		elif event.keycode == KEY_M and not story.inland():
 			act("atlas")
 		elif event.keycode == KEY_J and not story.inland():
@@ -336,6 +382,7 @@ func _input(event: InputEvent) -> void:
 						_undo.append({"kind": "move_pin", "i": id, "pos": chart.pins[id].pos})
 						chart.pins[id].pos = point
 						message = "棋子已挪动。"
+						sound.play("place")
 				elif on_sheet(event.position):
 					if id == -2 and tool == 7:
 						_move_piece(chart.point(desk.paper_at(event.position)))
@@ -371,6 +418,8 @@ func _release_look() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and modal == "exchange":
+		exchange.cancel_drag()
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _drag != -1:
 		_drag = -1
 		_refresh(false)
@@ -416,7 +465,7 @@ func _on_paper(local: Vector2, _insert := false) -> void:
 		return
 	if v.phase in ["lost", "banked"] and tool < 2:
 		tool = 2
-	if tool in [0, 7, 8, 9, 10]:
+	if tool in [0, 7, 8, 9, 10, 11]:
 		# Pick up the counter by its base, even when another tool is selected.
 		if tool != 7:
 			for i in range(chart.pins.size() - 1, -1, -1):
@@ -460,14 +509,14 @@ func _on_paper(local: Vector2, _insert := false) -> void:
 			_erase(local)
 		7:
 			_move_piece(point)
-		8, 9, 10:
+		8, 9, 10, 11:
 			if chart.pins.size() >= 180:
 				message = "棋盒空了。可擦去不用的棋子。"
 			else:
 				chart.pins.append({"kind": tool - 8, "pos": point})
 				_undo.append({"kind": "pin"})
 				message = "棋子会保留到下次。拖动可重新摆放。"
-				sound.play("click")
+				sound.play("place")
 	_refresh()
 
 
@@ -488,7 +537,7 @@ func _move_piece(p: Vector2) -> void:
 	story.pending = false
 	tool = 0
 	message = "推定船位已落子。现在可画下一段航向。"
-	sound.play("click")
+	sound.play("place")
 
 
 func _erase(local: Vector2) -> void:
@@ -639,6 +688,7 @@ func _play(index: int) -> void:
 		return
 	var survey: bool = v.cards[index].key == "survey"
 	v.play(index)
+	action_result = "" if survey else v.note
 	if survey:
 		story.sight = nav.survey(crew == 0)
 		var added := story.record_survey(nav.sightings)
@@ -683,7 +733,8 @@ func _set_tool(i: int) -> void:
 		"参考水流和岸影，点击纸面摆放船棋。",
 		"点选放下红旗，拖动可换位置。",
 		"点选放下锚，标记泊地。",
-		"点选放下礁石，标记危险。"
+		"点选放下礁石，标记危险。",
+		"点选放下海怪棋，记下可疑的水域。"
 	][i]
 
 
@@ -724,6 +775,7 @@ func _conclude() -> void:
 		return
 	if speaker == 2 and story.shipyard(v):
 		desk.scenery.cabin.set_stage(2)
+		_resting_view()
 		message = "换船完成。观潮号每次可航行 3.25 海里。"
 		story.note(message)
 		sound.play("coin")
@@ -741,6 +793,10 @@ func _conclude() -> void:
 
 
 func act(id: String) -> void:
+	if previewing:
+		if id in ["stop", "skip"]:
+			_finish_preview()
+		return
 	if travelling:
 		if id == "skip":
 			_lead = 0.
@@ -755,11 +811,64 @@ func act(id: String) -> void:
 		return
 	var previous := v.phase
 	match id:
+		"tray_hull", "tray_food", "tray_cargo", "tray_coins", "tray_ap", "stores", "supply0", "supply1", "supply2":
+			if story.inland() or v.phase not in ["port", "sailing"]:
+				return
+			if id == "tray_coins" or v.phase == "port":
+				modal = "ship"
+			elif id == "tray_ap":
+				discard_page = 0
+				modal = "decks"
+			else:
+				exchange.open()
+				modal = "exchange"
+			hud.clear_hover()
+			_refresh(false)
+			sound.play("draw")
+			return
+		"practice":
+			if modal == "help" or (story.inland() and modal == ""):
+				exchange.open(true)
+				modal = "exchange"
+				hud.clear_hover()
+				_refresh(false)
+				sound.play("draw")
+			return
+		"resize_sample":
+			exchange.resize_sample()
+			return
+		"ship_plan":
+			modal = ""
+			set_view(true)
+			return
+		"decks":
+			if v.phase != "sailing":
+				return
+			discard_page = 0
+			modal = "decks"
+		"older_cards", "newer_cards":
+			discard_page = clampi(
+				discard_page + (1 if id == "older_cards" else -1),
+				0,
+				maxi(0, ceili(v.discards.size() / 6.) - 1)
+			)
+		"store0", "store1", "store2":
+			if modal == "exchange":
+				exchange.choose(int(id[-1]))
+			return
 		"view":
+			if not desk.focused and story.pending:
+				tool = 7
 			set_view(not desk.focused)
 			return
 		"help":
 			modal = "help"
+		"preview":
+			if modal == "help":
+				_begin_preview()
+			return
+		"soft_light":
+			desk.watch.soft = not desk.watch.soft
 		"talk":
 			_talk(1 if story.river == 3 else 0)
 		"ask":
@@ -807,6 +916,13 @@ func act(id: String) -> void:
 			modal = ""
 			set_view(true)
 		"back", "mark_ok":
+			if modal == "exchange":
+				exchange.close()
+				modal = ""
+				hud.clear_hover()
+				_refresh(false)
+				sound.play("click")
+				return
 			if id == "mark_ok" and modal == "mark":
 				var text := hud.focus_text.text.strip_edges()
 				if not text.is_empty():
@@ -841,6 +957,7 @@ func act(id: String) -> void:
 			tool = 0
 			_undo.clear()
 			story.sight = ""
+			action_result = ""
 			story.note("第 %d 航次 · %s自白帆港出发" % [v.runs, Story.HULLS[story.ship]])
 			message = "打出一张消耗行动点的牌，然后航行。"
 			if desk.focused:
@@ -941,7 +1058,61 @@ func _resting_view() -> void:
 	var scene := _view()
 	var travel := _river_miles(story.river) if story.inland() else nav.distance
 	desk.scenery.blend(scene, scene, 1., travel, nav.course, 0.)
+	desk.watch.show_hour(_hour())
 	sound.set_passage(0., desk.scenery.storm)
+
+
+func _hour() -> float:
+	if story.inland():
+		return 7. + story.river / 3.
+	return desk.watch.START + (0 if v.phase == "port" else maxi(0, v.turn - 1)) * desk.watch.HOURS
+
+
+func _expose(when: float, surge: float) -> void:
+	desk.watch.show_hour(when, surge)
+	if not _thunder and surge >= .44 and surge < .9:
+		_thunder = true
+		sound.play("thunder")
+
+
+# Rehearse the lighting without advancing the voyage or touching the save.
+func _begin_preview() -> void:
+	modal = ""
+	previewing = true
+	_preview_focus = desk.focused
+	_thunder = false
+	_clock = 0.
+	desk.set_focus(false)
+	tray.visible = false
+	hand.update_cards(false)
+	hud.clear_hover()
+	hud.queue_redraw()
+
+
+func _preview_tick(dt: float) -> void:
+	_clock += dt
+	var t := clampf(_clock / PREVIEW_SECONDS, 0., 1.)
+	if t >= 1.:
+		_finish_preview()
+		return
+	var h := lerpf(fposmod(_hour(), 24.), 11., smoothstep(0., .14, t))
+	h += 11. * smoothstep(.14, .56, t)
+	h += fposmod(_hour() - 22., 24.) * smoothstep(.82, 1., t)
+	var surge := clampf((t - .51) / .34, 0., 1.)
+	_expose(h, surge)
+	if t >= .055:
+		var tilt := smoothstep(.06, .26, t) * (1. - smoothstep(.87, 1., t))
+		desk.sailing_pose(tilt, _clock, 0.)
+	hud.queue_redraw()
+
+
+func _finish_preview() -> void:
+	previewing = false
+	hidden_ui = false
+	desk.set_focus(_preview_focus, false)
+	_resting_view()
+	hud.clear_hover()
+	_refresh(false)
 
 
 func _travel_input(event: InputEvent) -> void:
@@ -1002,12 +1173,17 @@ func _depart(fast: bool) -> void:
 		{"distance": start, "course": nav.course, "estimated": chart.marker, "view": _view()}
 	]
 	nav.estimated = chart.marker
+	var draft_course := chart.route.duplicate()
 	var encounter := nav.step()
 	if nav.legs.is_empty():
 		message = nav.hint
 		_refresh()
 		return
 	v.advance(encounter)
+	action_result = ""
+	# This transient line is the player's exact drawing, including turns.
+	# Neither true coordinates nor the travelled wake are passed to the chart.
+	chart.passage = draft_course
 	chart.last_target = planned
 	for i in nav.legs.size():
 		var frame: Dictionary = nav.legs[i].duplicate()
@@ -1041,9 +1217,13 @@ func _animate(river: bool, fast: bool, duration: float) -> void:
 	_lead = 0.
 	_clock = 0.
 	_river_animation = river
+	_thunder = false
+	chart.planning = false
+	chart.queue_redraw()
+	desk.redraw()
 	if desk.focused or desk.leaning():
 		desk.set_focus(false)
-		_lead = .57
+		_lead = .38
 	hud.clear_hover()
 	travelling = true
 	cruising = fast
@@ -1053,6 +1233,7 @@ func _animate(river: bool, fast: bool, duration: float) -> void:
 	travel_miles = _frames[0].distance
 	travel_target = _frames[-1].distance - travel_miles
 	travel_heading = (_frames[1].estimated - _frames[0].estimated).angle()
+	tray.visible = false
 	hand.update_cards(false)
 	hud.queue_redraw()
 	_checkpoint()
@@ -1060,6 +1241,9 @@ func _animate(river: bool, fast: bool, duration: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if previewing:
+		_preview_tick(minf(delta, .125))
+		return
 	if not travelling:
 		return
 	if _lead > 0.:
@@ -1088,6 +1272,10 @@ func _tick(dt: float) -> void:
 		desk.place(chart.pixel(a.estimated.lerp(b.estimated, f)), false)
 		desk.face(b.estimated - a.estimated)
 	desk.scenery.blend(a.view, b.view, f, travel_miles, heading, speed)
+	var span: float = 1. / 3. if _river_animation else desk.watch.HOURS
+	var monster: bool = not _river_animation and v.event_key == "beast"
+	var surge := clampf((t - .27) / .71, 0., 1.) if monster else 0.
+	_expose(_hour() - span * (1. - travel_progress), surge)
 	var bank := sin(angle_difference(a.course, b.course)) * sin(PI * f)
 	desk.sailing_pose(speed, _clock, bank)
 	sound.set_passage(speed, desk.scenery.storm)
@@ -1095,6 +1283,7 @@ func _tick(dt: float) -> void:
 	if t < 1.:
 		return
 	travelling = false
+	chart.passage.clear()
 	cruising = false
 	hud.clear_hover()
 	hidden_ui = false

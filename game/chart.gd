@@ -23,6 +23,7 @@ var strokes: Array[PackedVector2Array] = []
 var marks: Array[Dictionary] = []
 var pins: Array[Dictionary] = []
 var route: Array[Vector2] = []
+var passage: Array[Vector2] = []
 var draft := PackedVector2Array()
 var drafting_route := false
 var marker := Vector2.ZERO
@@ -214,6 +215,11 @@ func _draw() -> void:
 			_annotation(mark)
 	if marker.is_finite():
 		_course()
+	if not passage.is_empty():
+		var path := PackedVector2Array([marker])
+		path.append_array(PackedVector2Array(passage))
+		_stroke(path, Color("f9dfacaa"), 5.0, true)
+		_stroke(path, Color("a03c25cd"), 2.1, true)
 	if draft.size() > 1:
 		_stroke(draft, RUST if drafting_route else TEAL, 2.8)
 	if contains(last_target):

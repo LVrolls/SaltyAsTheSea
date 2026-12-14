@@ -144,19 +144,19 @@ func _check_cabin() -> void:
 	await process_frame
 	await process_frame
 	_check(not game.hidden_ui and game.hud.hits.has("view"), "restore controls in cabin")
-	await _click(Vector2(374, 461))
+	await _click(Vector2(152, 151))
 	_check(not game.desk._materials.lit, "click extinguishes the lantern")
-	await _click(Vector2(374, 461))
+	await _click(Vector2(152, 151))
 	_check(game.desk._materials.lit, "click relights the lantern")
-	await _click(Vector2(1225, 522))
+	await _click(Vector2(1426, 182))
 	_check(game.modal == "help", "book opens manual")
 	_key(KEY_ESCAPE)
-	await _click(Vector2(239, 656))
+	await _click(Vector2(86, 476))
 	_check(game.desk.focused and game.tool == 0, "compass selects waypoint planning")
 	_key(KEY_TAB)
 	_check(not game.desk.focused, "Tab changes view")
 	game.desk.set_focus(false, false)
-	await _click(Vector2(1336, 640))
+	await _click(Vector2(1511, 429))
 	_check(game.desk.focused and game.tool == 2, "inkwell selects ink")
 	_mouse(MOUSE_BUTTON_WHEEL_DOWN, true, center)
 	_check(not game.desk.focused, "wheel sits back")
@@ -298,6 +298,12 @@ func _annotations() -> void:
 			game.chart.pins.size() == i + 1 and game.chart.pins[-1].kind == i,
 			"place counter %d" % i
 		)
+	await _choose("tool11")
+	await _click_paper(Vector2(740, 422))
+	_check(
+		game.chart.pins.size() == 4 and game.chart.pins[-1].kind == 3, "place a sea monster by hand"
+	)
+	await _choose("tool4")
 	var dest := Vector2(390, 240)
 	await _drag_paper(origin, dest)
 	_check(

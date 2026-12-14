@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="176" viewBox="0 0 300 176" fill="none" stroke="#122f3c" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="148" cy="82" r="64" fill="#dfaa56" stroke="none"/>
+  <path fill="#122f3c" stroke="none" d="M31 69l10-4 4-15 5 15 11 4-11 4-5 12-4-12zm201-48 11-4 3-13 5 13 11 4-11 3-4 14-4-14zm15 37 9-3 4-11 3 11 9 3-9 3-3 10-4-10zM21 147l49-12h143l64 13-33 1 14 7-94 3-46 6-74-10 28-6z"/>
+  <path d="M34 87H19m26 6H31m213 9h34m-25-6h18M138 18l-2-11m11 8 2-6m9 9 7-10" stroke="#cc783a" stroke-width="2.8"/>
+  <!-- A rough stack, end grain exposed -->
+  <g stroke-width="3.6">
+    <path d="M65 109l133-20 38 23v23l-135 23-36-25z" fill="#a65228"/>
+    <path d="M65 109l133-20 38 23-137 22z" fill="#dfaa56"/>
+    <path d="M65 109l34 25 2 24-36-25z" fill="#ffcf7c"/>
+    <path d="M105 139l69-11m-7 7 42-6m-85 17 35-5m57-15 15-2m-50 13 31-4" stroke="#ffce7c" stroke-width="2.2"/>
+    <path d="M70 126q6 8 23 13m-21-20 5 6 10 6m-4 6 11 11m14-5 32-5m15 6 77-12m-125 17 10-1" stroke-width="1.8"/>
+    <path d="M70 87l137-12 32 21-1 18-138 16-31-18z" fill="#cf6b31"/>
+    <path d="M70 87l137-12 32 21-137 16z" fill="#ffdc98"/>
+    <path d="M70 87l32 25-2 18-31-18z" fill="#dfaa56"/>
+    <path d="M75 96q3 19 18 20m-18-11q6 14 19 16m18-1 19-1m22-4 22-2m-56 12 67-8m13-13q-20 1-15 6t29-4 16-3m-39 4 10 1m13 4 20-2" stroke-width="1.8"/>
+    <path d="M120 114l47-5m-59 10 9-1m98-16 16-2" stroke="#fff2d1" stroke-width="2.5"/>
+    <path d="M64 76l124-19 28 14-1 22-120 23-31-20z" fill="#b8582b"/>
+    <path d="M65 76l123-19 28 14-120 24z" fill="#ffda92"/>
+    <path d="M64 76l32 19-1 21-31-20z" fill="#e9ac5c"/>
+    <path d="M71 82q1 14 20 19m-14-1 11 7m-17-14 4 5m34-1 28-5m10-3 20-4m-72-4 79-15m-32 10 47-10m-14 20 34-7m-106 28 33-6m12-2 39-6m12-4 11-2" stroke-width="1.9"/>
+    <path d="M101 99l23-5m-11 8 43-8m-58-17 44-9m34 6 20-4m-29 22 24-4" stroke="#fff2d1" stroke-width="2.4"/>
+  </g>
+  <!-- Iron claw hammer -->
+  <g transform="rotate(-39 151 96)" stroke-width="3.8">
+    <path d="M141 15h20l-3 37 5 113q-10 8-24 0l4-114z" fill="#c86530"/>
+    <path d="M146 49l-2 109m2-135v8" stroke="#ffd387" stroke-width="3.4"/>
+    <path d="M155 64l1 49m-5-44v14m3 37 1 16m-5-41 1 15" stroke-width="2.1"/>
+    <path d="M141 130h20l2 31-24 1z" fill="#317b7a"/>
+    <path d="M142 137l10-7m-12 17 20-15m-19 25 21-16m-16 20 16-11m-5 11 5-4" stroke-width="2.4"/>
+    <path d="M98 26h17l4 5 16-2 3-6h29q32-5 48 27l-21-10 5 9q-20-8-32-2l-4 11h-27l-3-8-15-2-3 6H98z" fill="#317b7a"/>
+    <path d="M101 45h14l4-6 16 4 4 7h22l4-10q12-7 27-3l4 9-26-1-8 12h-24l-3-8-18-3-3 5h-13z" fill="#122f3c" stroke="none"/>
+    <path d="M102 31v10m12-10v8m8-4 12 1m7-7h36q12 0 21 8" stroke="#fff2d1" stroke-width="3.1"/>
+    <path d="M140 30v16m23-16v15m7-10 9-3m-4 6 11-4" stroke-width="2"/>
+    <circle cx="151" cy="39" r="4.6" fill="#dfaa56" stroke-width="2.8"/>
+  </g>
+  <!-- Loose nails and wood chips -->
+  <g stroke-width="3.1" fill="#317b7a">
+    <path d="M185 69l12-31 6 2-11 30zm12-2 26-32 6 4-24 29z"/>
+    <path d="M191 32l18 7-3 6-18-7zm28-5 17 12-4 6-18-12z" fill="#fff2d1"/>
+    <path d="M32 140l48-17 3 6-45 14zm41-23 7 19 6-2-7-20z"/>
+    <path d="M54 114l-24-9 7-8zm183-27 6-15 7 2zm-12-11 2-19 8 6z" fill="#dfaa56" stroke-width="2.3"/>
+  </g>
+  <path d="M26 155h12m26 7h28m71 3h32m36-2h20m10-10h16" stroke-width="2.4"/>
+</svg>

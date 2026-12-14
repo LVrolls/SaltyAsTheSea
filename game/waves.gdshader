@@ -7,6 +7,8 @@ uniform float radius;
 uniform vec3 sun_direction = vec3(-0.34, 0.08, -1.0);
 uniform vec4 course = vec4(0.0, 0.0, 1.0, 0.0); // ocean offset, heading cosine/sine
 uniform vec3 wake = vec3(0.0); // distance, speed, turn
+uniform float night;
+uniform float flash;
 uniform float storm = 0.0;
 uniform float sunlight = 1.0;
 const vec3 DEFAULT_TINT = vec3(0.06667, 0.27843, 0.34902);
@@ -119,5 +121,7 @@ void fragment() {
 	color = mix(color, vec3(0.84, 0.93, 0.92), white);
 	vec3 haze = mix(vec3(0.16, 0.19, 0.21), vec3(0.29, 0.22, 0.18), horizon);
 	color = mix(color, haze, smoothstep(27.0, 110.0, d) * 0.75);
+	color *= mix(vec3(1.), vec3(.17,.34,.49), night);
+	color += (foam * .048 * night + .46 * flash) * vec3(.48,.74,1.);
 	ALBEDO = OUTPUT_IS_SRGB ? color : pow(color, vec3(2.2));
 }

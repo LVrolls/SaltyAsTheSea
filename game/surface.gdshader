@@ -2,6 +2,22 @@ shader_type spatial;
 render_mode diffuse_lambert,specular_disabled,cull_disabled;
 uniform sampler2D fiber : repeat_enable, filter_linear;
 uniform sampler2D chart : source_color, filter_linear, repeat_disable;
+uniform sampler2D silhouette : filter_linear, repeat_disable;
+uniform vec4 watch; // darkness, twilight, window angle, lightning
+uniform float shadow;
+uniform bool lamplight;
+uniform bool glazing;
+
+float penumbra(vec2 p) {
+	vec2 q = vec2(.00195,.0035) * (1.5 - .66 * watch.w);
+	float a = texture(silhouette,p).a * .28;
+	a += texture(silhouette,p+q).a * .18;
+	a += texture(silhouette,p-q).a * .18;
+	a += texture(silhouette,p+vec2(q.x,-q.y)).a * .18;
+	a += texture(silhouette,p+vec2(-q.x,q.y)).a * .18;
+	return a;
+}
+
 float grain(vec2 p) {
 	return texture(fiber,p).r-.5;
 }
@@ -24,6 +40,32 @@ void fragment() {
 	vec3 col=vec3(.952,.858,.682)+weather-vec3(.24,.36,.35)*burn-crease-stain;
 	vec4 writing=texture(chart,p);
 	col=col*(1.-writing.a)+writing.rgb;
+	// Warm filtered daylight, moving bars of the gallery window, and
+	// caustics reflected from the sea onto the back of the sheet.
+	float sway = .012*sin(TIME*.92)+.004*cos(TIME*1.57);
+	vec2 projected = p + vec2((p.y-.5)*.22,-p.x*.09) * watch.z;
+	projected.x += watch.z*.23 + sway;
+	vec2 pane = abs(fract(projected * vec2(3.15,1.9)+.16)-.5);
+	float lattice = smoothstep(.415,.50,max(pane.x,pane.y));
+	float falloff = 1.-smoothstep(.27,.91,p.y+.12*p.x);
+	float shade = (glazing ? .155 : .045) * lattice * falloff;
+	float ripple = abs(grain(projected*vec2(1.3,2.)+vec2(sway,TIME*.025))+
+		.5*grain(projected*vec2(2.1,2.8)-vec2(TIME*.04,sway)));
+	float caustic = .055 * exp(-ripple * 36.) * falloff;
+	vec3 tint = mix(vec3(.935,.924,.91),vec3(.84,.97,1.255),watch.x);
+	tint *= mix(vec3(1.),vec3(1.,.89,.77),watch.y);
+	col *= tint * (1. - shade + caustic - .055 * pow(length((p-.5)*1.41),3.));
+	float lamp = lamplight ? exp(-length((p+vec2(.04,-.065))*vec2(3.9,1.88))) : 0.;
+	vec3 light = lamp*(.04+1.60*watch.x)*vec3(1.,.38,.04) + watch.w*vec3(.26,.34,.43);
+	col.b *= 1. - .57 * watch.x * lamp;
+	float arm = 0.;
+	if (shadow > .001) {
+		arm = shadow * penumbra(UV);
+		col *= mix(vec3(1.),vec3(.172,.214,.288),arm);
+	}
+	// Multiply by the paper colour so ink remains dense even under the flash.
+	vec3 glow=light*col;
 	ALBEDO=OUTPUT_IS_SRGB?col:pow(max(col,vec3(0.)),vec3(2.2));
+	EMISSION=OUTPUT_IS_SRGB?glow:pow(max(glow,vec3(0.)),vec3(2.2));
 	ROUGHNESS=1.;
 }

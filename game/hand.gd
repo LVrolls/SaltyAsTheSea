@@ -51,15 +51,16 @@ func set_hover(key: String) -> void:
 
 
 func card_rect(i: int) -> Rect2:
-	var offset := i - 2
-	return Rect2(800 + 154 * offset - 76, 831 + 7 * offset * offset, 152, 173)
+	# Two basic actions, one temporary opportunity, two voyage-long assets.
+	var center: int = [444, 606, 800, 994, 1156][i]
+	return Rect2(center - 76, 824, 152, 169)
 
 
 func raised_card_at(p: Vector2) -> String:
 	if visible and _active >= 0 and _lift[_active] > .1:
 		var t := _lift[_active]
 		var center := card_rect(_active).get_center() - Vector2(0, 96 * t)
-		var size := Vector2(215, 231) * lerpf(.72, 1.06, t)
+		var size := Vector2(215, 231) * lerpf(.706, 1.06, t)
 		if Rect2(center - size * .5, size).has_point(p):
 			return "card%d" % _active
 	return ""
@@ -79,5 +80,5 @@ func _process(delta: float) -> void:
 		var pos := r.get_center() - Vector2(800, 500)
 		pos.y -= t * 96.
 		card.position = Vector3(pos.x * d / focal, -pos.y * d / focal, -d)
-		card.rotation_degrees = Vector3(-6.0 * (1. - t), 0., -(i - 2) * 4.6 * (1. - t))
-		card.scale = Vector3.ONE * lerpf(.72, 1.06, t) * d / focal
+		card.rotation_degrees = Vector3(-6.0 * (1. - t), 0., -(i - 2) * .72 * (1. - t))
+		card.scale = Vector3.ONE * lerpf(.706, 1.06, t) * d / focal

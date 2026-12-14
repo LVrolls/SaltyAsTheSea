@@ -3,6 +3,7 @@ extends RefCounted
 ## encountered. No coordinates or chart data enter the deck or the career save.
 
 const MAX_LEVEL := 3
+const STORE_TITLES := ["口粮", "修船木料", "护舷索"]
 const CREWS := [
 	{"hull": 6, "food": 10, "capacity": 8, "oars": 2, "skill": "scout"},
 	{"hull": 6, "food": 8, "capacity": 14, "oars": 1, "skill": "trade"},
@@ -16,7 +17,7 @@ const EVENTS := {
 	"pirate": ["黑帆逼近", "陌生快船擦过船舷，船体 −1。", 1, ["fight", "wreck"]],
 	"fish": ["银鳞如雨", "鱼群跃过船尾。趁潮退前收网。", 0, ["net", "pearls"]],
 	"ruin": ["浅滩遗珍", "古老的货舱里，还躺着封蜡的香料箱。", 0, ["spice", "hold"]],
-	"beast": ["深海巨影", "巨大的尾鳍击中船底，船体 −2。", 2, ["fight", "amber"]],
+	"beast": ["深海巨影", "巨大的触手拍上船舷，船体 −2。", 2, ["fight", "amber"]],
 	"port": ["港灯长明", "引水船已靠近。卸货即可安全结算。", 0, ["patch"]],
 }
 # Titles, illustrations, action point costs and rules for individual cards.
@@ -63,6 +64,11 @@ var event_title := ""
 var event_text := ""
 var note := ""
 var cards: Array[Dictionary] = []
+# Each card costs its index + 1 cargo slots while held.
+# 0 = still available, 1 = held, 2 = played this voyage.
+var stores: Array[int] = [0, 0, 0]
+var guard := false
+var discards: Array[String] = []
 
 var _rng := RandomNumberGenerator.new()
 var _journal_turn := 0
@@ -78,6 +84,7 @@ func begin(crew: int = 0, sponsor: bool = false) -> bool:
 	last_gain = 0
 	last_success = false
 	loot = 0
+	_clear_supplies()
 	build_id = crew
 	sponsored = sponsor
 	_reset_ship()
@@ -127,8 +134,73 @@ func _deal(key: String) -> void:
 		card.cooldown = maxi(0, card.cooldown - 1)
 		card.used = card.cooldown > 0
 	var pool: Array = event[3]
+	if not cards[2].is_empty() and not cards[2].used:
+		discards.append(cards[2].title)
 	cards[2] = _card(pool[_rng.randi_range(0, pool.size() - 1)], "机缘")
 	_update_rates()
+
+
+func reserved() -> int:
+	var occupied := 0
+	for i in stores.size():
+		if stores[i] == 1:
+			occupied += i + 1
+	return occupied
+
+
+func free_slots() -> int:
+	return capacity - loot - reserved()
+
+
+func can_exchange(i: int) -> bool:
+	return (
+		phase == "sailing"
+		and i >= 0
+		and i < stores.size()
+		and stores[i] == 0
+		and free_slots() >= i + 1
+	)
+
+
+func exchange(i: int) -> bool:
+	if not can_exchange(i):
+		return false
+	stores[i] = 1
+	note = "换得%s，占用 %d 格货舱。" % [STORE_TITLES[i], i + 1]
+	return true
+
+
+func can_use_store(i: int) -> bool:
+	if phase != "sailing" or i < 0 or i >= stores.size() or stores[i] != 1:
+		return false
+	match i:
+		0:
+			return food < max_food
+		1:
+			return hull < max_hull
+		2:
+			return not guard
+	return false
+
+
+func use_store(i: int) -> bool:
+	if not can_use_store(i):
+		return false
+	stores[i] = 2
+	match i:
+		0:
+			var gain := mini(2, max_food - food)
+			food += gain
+			note = "使用口粮，补给 +%d。" % gain
+		1:
+			var gain := mini(2, max_hull - hull)
+			hull += gain
+			_update_rates()
+			note = "用木料修船，船体 +%d。" % gain
+		2:
+			guard = true
+			note = "已系护舷索，下次遇险抵消至多 2 点损伤。"
+	return true
 
 
 func _update_rates() -> void:
@@ -169,6 +241,8 @@ func play(index: int) -> bool:
 		return false
 	var card := cards[index]
 	card.used = true
+	if index == 2:
+		discards.append(card.title)
 	ap -= card.cost
 	if card.kind == "基础":
 		# One turn to return the scholar's chart, two for every other skill.
@@ -179,7 +253,7 @@ func play(index: int) -> bool:
 		_apply(card.key)
 	elif card.key in ["board", "fight"]:
 		hull -= 1
-	loot = mini(loot, capacity)
+	loot = mini(loot, capacity - reserved())
 	hull = mini(hull, max_hull)
 	food = mini(food, max_food)
 	if hull <= 0:
@@ -264,7 +338,11 @@ func advance(encounter: Dictionary, carry_on := false) -> bool:
 	location = encounter.get("name", "")
 	if location.is_empty():
 		location = "港口" if _at_port else "远海"
-	hull = maxi(0, hull - EVENTS[key][2])
+	var damage: int = EVENTS[key][2]
+	var blocked := mini(2, damage) if guard else 0
+	if blocked > 0:
+		guard = false
+	hull = maxi(0, hull - (damage - blocked))
 	if hull == 0:
 		_lose("船体破裂")
 	elif food == 0 and not _at_port:
@@ -272,6 +350,9 @@ func advance(encounter: Dictionary, carry_on := false) -> bool:
 	else:
 		_deal(key)
 		note = "抵达%s，可以安全卸货。" % location if _at_port else "补给 −1 · 获得机缘「%s」" % cards[2].title
+		if blocked > 0:
+			event_text = event_text.get_slice("，", 0) + "，护舷索挡下 %d 点损伤。" % blocked
+			note = "护舷索抵消 %d 点损伤 · " % blocked + note
 	return true
 
 
@@ -292,6 +373,13 @@ func _end_hand() -> void:
 	event_title = ""
 	event_text = ""
 	cards.clear()
+	_clear_supplies()
+
+
+func _clear_supplies() -> void:
+	stores.fill(0)
+	guard = false
+	discards.clear()
 
 
 func dock() -> bool:

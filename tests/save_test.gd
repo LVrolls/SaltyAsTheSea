@@ -57,7 +57,7 @@ func _round_trip(path: String) -> void:
 	c.strokes.append(PackedVector2Array([Vector2(6, -3), Vector2(10, -6)]))
 	c.marks.append({"name": "穿浪处", "pos": Vector2(-1.25, 2.5)})
 	c.landmarks["拾贝滩"] = Vector2(3, 0.25)
-	for kind in 3:
+	for kind in 4:
 		c.pins.append({"pos": Vector2(13 + kind, -7.25), "kind": kind})
 	c.route.assign([Vector2(1.5, 0), Vector2(3, 0)])
 	check(save.write(v, n, c, prefs), "port plan")
@@ -116,7 +116,7 @@ func _round_trip(path: String) -> void:
 	v.home()
 	check(not save.write(v, n, c, {"crew": -1}), "reject invalid preference")
 	check(not save.write(v, n, c, {"story": {"river": 14}}), "reject invalid chapter")
-	c.pins[0].kind = 3
+	c.pins[0].kind = 4
 	check(not save.write(v, n, c, prefs), "reject unknown pin")
 	c.pins[0].kind = 0
 	c.page = Vector2i(-2, 0)

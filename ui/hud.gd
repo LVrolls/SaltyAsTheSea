@@ -25,11 +25,12 @@ const PAPER := Color("f2dfb7")
 const DIM := Color("a8bcb2")
 const CREW := ["天文学者", "商人", "探险家"]
 const SKILL := ["观星测绘 · 每回合可用", "沿途交易 · 大货舱", "跳帮夺货 · 加固船体"]
-const TOOLS := ["定向", "画航线", "墨笔", "题注", "撤销", "清线", "擦除", "摆船", "旗", "锚", "礁"]
+const TOOLS := ["定向", "画航线", "墨笔", "题注", "撤销", "清线", "擦除", "摆船", "旗", "锚", "礁", "海怪"]
 const FACES := ["fisher", "pilot", "wright", "keeper"]
 const Atlas = preload("res://game/atlas.gd")
 const Story = preload("res://game/story.gd")
 var faces := []
+var tabletop := preload("res://ui/tabletop.gd").new()
 const HEADINGS := ["东", "东南", "南", "西南", "西", "西北", "北", "东北"]
 var g
 var v
@@ -153,7 +154,7 @@ func _button(id: String, r: Rect2, t: String, active := true, style := "plain", 
 
 
 func hit(p: Vector2) -> String:
-	if g.travelling:
+	if g.travelling or g.previewing:
 		for id in ["skip", "stop"]:
 			if hits.has(id) and hits[id].has_point(p) and (id == "skip" or g.cruising):
 				return id
@@ -171,19 +172,21 @@ func clear_hover() -> void:
 	_prop = ""
 	_cruise_hint = false
 	hover = ""
+	g.tray.point("")
 	g.hand.set_hover("")
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 
 
 func point(p: Vector2) -> void:
 	var key := hit(p)
-	var on_deck: bool = not g.travelling and g.modal == ""
+	var on_deck: bool = not g.travelling and not g.previewing and g.modal == ""
 	var hint: bool = on_deck and _cruise_area.has_point(p)
 	var prop: String = g.desk.prop_at(p) if on_deck and not hint and key == "" else ""
 	if hover != key or prop != _prop or hint != _cruise_hint:
 		_cruise_hint = hint
 		_prop = prop
 		hover = key
+		g.tray.point(key)
 		if not g.travelling:
 			g.hand.set_hover(key)
 		queue_redraw()
@@ -202,6 +205,13 @@ func _draw() -> void:
 	_cruise_area = Rect2()
 	# The next encounter can already be resolved while the ship is moving.
 	# Keep both this overlay and the card atlas independent of that state.
+	if g.previewing:
+		if not as_hand and not g.hidden_ui:
+			_box(Rect2(525, 902, 550, 70), INK, EDGE)
+			_watch(Vector2(537, 915))
+			_type(689, 945, "昼夜与海怪投影", 20, WHITE, 175)
+			_button("skip", Rect2(879, 914, 181, 46), "结束预览  Esc", true, "quiet", 17)
+		return
 	if g.travelling:
 		if not as_hand and not g.hidden_ui:
 			_travel_view()
@@ -212,6 +222,9 @@ func _draw() -> void:
 		return
 	if g.hidden_ui or g.desk.inspecting:
 		return
+	if g.tray.visible:
+		for id in g.tray.IDS:
+			hits[id] = g.tray.slot_rect(id)
 	if g.story.inland():
 		_river()
 	elif g.desk.focused:
@@ -225,15 +238,35 @@ func _draw() -> void:
 		_center(Rect2(260, 86, 660, 39), g.save_warning, 17, WHITE)
 
 
+func _watch(at: Vector2) -> void:
+	var night: bool = g.desk.watch.night > .53
+	var icon := at + Vector2(25, 22)
+	_box(Rect2(at, Vector2(130, 44)), INK, EDGE)
+	if night:
+		draw_circle(icon, 12, FOAM, true, -1, true)
+		draw_circle(icon + Vector2(5, -4), 10.5, INK, true, -1, true)
+		_diamond(icon + Vector2(6, -3), 3, GOLD)
+	else:
+		draw_circle(icon, 7, GOLD, true, -1, true)
+		for i in 8:
+			var u := Vector2.from_angle(i * TAU / 8.)
+			draw_line(icon + u * 10, icon + u * 14, GOLD, 2., true)
+	_type(at.x + 49, at.y + 30, g.desk.watch.label(), 21, WHITE, 74, 0, true)
+
+
 func _travel_view() -> void:
+	_watch(Vector2(735, 21))
 	var width := 764 if g.cruising else 614
 	var x := 800.0 - width * 0.5
 	var y := 902.0
 	var panel := Rect2(x, y, width, 72)
 	_box(Rect2(panel.position + Vector2(0, 4), panel.size), Color("160e0877"), Color.TRANSPARENT, 9)
-	_box(panel, Color("0a2024ef"), EDGE, 9)
+	_box(panel, Color("542614"), EDGE, 9, 2)
+	draw_texture_rect_region(tabletop.WOOD, panel.grow(-4), Rect2(56, 180, width - 8, 64))
+	_box(panel.grow(-5), Color("23110791"), Color("cd945a"), 6)
+
 	var center := Vector2(x + 36, y + 36)
-	draw_circle(center, 22, INK, false, 3, true)
+	draw_circle(center, 24, INK, true, -1, true)
 	draw_circle(center, 22, EDGE, false, 1.3, true)
 	for i in 8:
 		var tick := Vector2.from_angle(i * PI / 4.0)
@@ -252,9 +285,21 @@ func _travel_view() -> void:
 	var start := Vector2(x + 72, y + 51)
 	var end := Vector2(x + 450, y + 51)
 	var marker := start.lerp(end, clampf(g.travel_progress, 0.0, 1.0))
-	draw_line(start, end, Color("476266"), 3.0, true)
-	draw_line(start, marker, GOLD, 3.0, true)
-	_diamond(marker, 5, GOLD)
+	# Etched brass ruler and a sliding red peg.
+	_box(Rect2(x + 67, y + 43, 388, 17), Color("d2a766"), Color("663016"), 3, 1)
+	for i in 41:
+		var tick := start.lerp(end, i / 40.)
+		draw_line(
+			tick + Vector2.UP * 7,
+			tick + Vector2.DOWN * (6 if i % 5 == 0 else -1),
+			Color("4d2611"),
+			1.5
+		)
+	draw_line(start, end, Color("4e2818"), 2., true)
+	draw_circle(marker + Vector2(1, 2), 9, Color("31190e"), true, -1, true)
+	draw_circle(marker, 8, WHITE, true, -1, true)
+	draw_circle(marker, 6.5, RED, true, -1, true)
+	draw_circle(marker - Vector2(2, 2), 2, GOLD, true, -1, true)
 	_button("skip", Rect2(x + 470, y + 15, 128, 42), "跳过本段  空格", true, "quiet", 16)
 	if g.cruising:
 		_button("stop", Rect2(x + 607, y + 15, 141, 42), "恢复常速  Esc", true, "plain", 16)
@@ -308,24 +353,27 @@ func _river() -> void:
 		if chapter < 3:
 			_button("tool4", Rect2(924, 833, 179, 61), "撤销  ·  右键", true, "quiet", 17)
 		return
-	_box(Rect2(24, 23, 288, 69), Color("0b2026ed"), EDGE, 6)
-	draw_texture_rect(EMBLEM, Rect2(37, 30, 55, 55), false)
-	_type(106, 54, Story.STOPS[chapter], 24, WHITE, 187, 0, true)
-	_type(106, 79, "白帆海    /    芦叶舟", 16, GOLD, 193)
-	_utilities()
-	_box(Rect2(210, 858, 1180, 125), Color("0c2228f7"), GOLD, 8, 2)
-	_face(who, Rect2(230, 872, 96, 96))
-	_type(358, 907, Story.PEOPLE[who], 26, GOLD, 150, 0, true)
-	_type(463, 904, Story.LESSONS[chapter][0], 18, DIM, 484)
-	_type(358, 951, tagline if briefing else g.message, 22, WHITE, 725)
-	_button("river", Rect2(1102, 883, 262, 74), verb, true, "action", 24)
+	_header(Story.STOPS[chapter], "白帆海  ·  芦叶舟")
+	_tab("practice", Rect2(1415, 241, 192, 58), "试推筹码", Color("25605a"), 20)
+	_slip(Rect2(210, 848, 1180, 135))
+	_face(who, Rect2(232, 867, 96, 96))
+	_type(357, 903, Story.PEOPLE[who], 26, INK, 150, 0, true)
+	_type(465, 901, Story.LESSONS[chapter][0], 19, Color("88391b"), 484, 0, true)
+	_line(357, 915, 707)
+	_type(357, 951, tagline if briefing else g.message, 22, INK, 705)
+	_tab("river", Rect2(1102, 879, 262, 74), verb, Color("963520"), 24)
 
 
-func _utilities() -> void:
-	_button("help", Rect2(1328, 25, 130, 44), "航海手册", true, "quiet", 17)
-	_button(
-		"sound", Rect2(1468, 25, 107, 44), "声音 " + ("开" if g.audio_on else "关"), true, "quiet", 17
-	)
+func _slip(r: Rect2) -> void:
+	_box(Rect2(r.position + Vector2(3, 7), r.size), Color("170d0cb0"), Color.TRANSPARENT, 11)
+	_box(r, Color("b17a40"), Color("3d170e"), 10, 2)
+	_box(r.grow(-4), PAPER, Color("ffeebd"), 7, 2)
+	_box(r.grow(-9), Color.TRANSPARENT, EDGE, 5)
+	for i in 56:
+		var at := (
+			r.position + Vector2(15 + fmod(97 * i, r.size.x - 40), 14 + fmod(i * 77, r.size.y - 28))
+		)
+		draw_line(at, at + Vector2(5 + i % 12, -1), Color("ad825826"), 1.)
 
 
 func _move_buttons(r: Rect2) -> void:
@@ -339,11 +387,11 @@ func _move_buttons(r: Rect2) -> void:
 func _chart_view() -> void:
 	_header()
 	_tools()
-	_box(Rect2(1174, 113, 399, 858), Color("190e08a0"), Color.TRANSPARENT, 14)
-	_box(Rect2(1169, 108, 399, 858), INK, GOLD, 11, 2)
-	_box(Rect2(1177, 116, 383, 842), Color.TRANSPARENT, Color("8f7248"), 7)
+	_box(Rect2(1174, 157, 399, 814), Color("190e08a0"), Color.TRANSPARENT, 14)
+	_box(Rect2(1169, 152, 399, 814), INK, GOLD, 11, 2)
+	_box(Rect2(1177, 160, 383, 798), Color.TRANSPARENT, Color("8f7248"), 7)
 	for x in [1181, 1556]:
-		for y in [120, 953]:
+		for y in [164, 953]:
 			_diamond(Vector2(x, y), 5, GOLD)
 	if v.phase == "port":
 		_planning()
@@ -355,161 +403,129 @@ func _chart_view() -> void:
 		_settle()
 
 
+func _tab(id: String, r: Rect2, title: String, colour: Color, sz := 18) -> void:
+	# Cloth tabs sewn around the desk and stamped with a brass eyelet.
+	if hover == id:
+		colour = colour.lightened(.12)
+	_box(Rect2(r.position + Vector2(1, 5), r.size), Color("150b06a9"), Color.TRANSPARENT, 7)
+	_box(r, colour, Color("522e1f"), 7, 2)
+	_box(r.grow(-4), Color.TRANSPARENT, Color("f7cb859b"), 6)
+	for side in [-1, 1]:
+		var at := r.get_center() + Vector2((r.size.x * .5 - 12) * side, 0)
+		draw_circle(at, 4, EDGE, true, -1, true)
+		draw_circle(at - Vector2(1, 1), 2.4, GOLD, true, -1, true)
+	_center(Rect2(r.position + Vector2(15, 0), r.size - Vector2(30, 0)), title, sz, WHITE, true)
+	hits[id] = r
+
+
+func _header(title: String = "", subtitle: String = "") -> void:
+	if title == "":
+		title = Story.HULLS[g.story.ship]
+		subtitle = (
+			"第 %02d 回合" % v.turn
+			if v.phase == "sailing"
+			else "白帆港  ·  待发" if v.phase == "port" else "航次结束"
+		)
+	var top := Rect2(14, 17, 232, 80)
+	_box(top, Color("573826"), Color("b98543"), 8, 3)
+	_box(top.grow(-6), Color("ead3a1"), EDGE, 6)
+	draw_texture_rect(EMBLEM, Rect2(28, 30, 52, 52), false)
+	_type(88, 51, title, 22, INK, 142, 0, true)
+	_type(88, 79, subtitle, 16, INK, 142)
+	_tab("help", Rect2(1305, 16, 168, 51), "航海手册", Color("255051"))
+	_tab("sound", Rect2(1482, 16, 106, 51), "声音开" if g.audio_on else "静音", Color("634531"), 16)
+	_watch(Vector2(1451, 81))
+
+
 func _captain() -> void:
-	# Leave the entire window, parchment and physical props exposed.
-	_box(Rect2(25, 23, 273, 64), Color("0a1d21e8"), EDGE, 7)
-	draw_texture_rect(EMBLEM, Rect2(34, 28, 54, 54), false)
-	var title: String = "白帆港" if v.phase == "port" else g.location_label()
-	_type(104, 53, title, 22, WHITE, 170, 0, true)
-	var nth: int = v.runs + 1 if v.phase == "port" else v.runs
-	var subtitle: String = Story.HULLS[g.story.ship] + "  /  航次 %02d" % nth
+	_header()
+	for i in 3:
+		_tab(
+			["atlas", "journal", "people"][i],
+			Rect2(-5, 237 + i * 53, 148, 47),
+			["海图册  M", "日志  J", "同行者"][i],
+			[Color("246264"), Color("754128"), Color("7e3932")][i]
+		)
 	if v.phase == "sailing":
-		subtitle += " · %02d 回合" % v.turn
-	_type(104, 76, subtitle, 15, GOLD, 180)
-	_button("help", Rect2(1328, 25, 130, 44), "航海手册", true, "quiet", 17)
-	_button(
-		"sound", Rect2(1468, 25, 107, 44), "声音 " + ("开" if g.audio_on else "关"), true, "quiet", 17
-	)
-	_button("people", Rect2(317, 25, 116, 44), "人物", true, "quiet", 17)
-	_button("journal", Rect2(442, 25, 128, 44), "日志  J", true, "quiet", 17)
-	_button("atlas", Rect2(580, 25, 132, 44), "图册  M", true, "quiet", 17)
-	if v.phase == "sailing":
-		_box(Rect2(442, 446, 716, 46), Color("0b1c20e8"), Color("ae865edd"))
-		var stats := [
-			"船体 %d/%d" % [v.hull, v.max_hull],
-			"补给 %d/%d" % [v.food, v.max_food],
-			"货物 %d/%d" % [v.loot, v.capacity],
-			"行动点 %d/2" % v.ap,
-			"银币 %d" % v.coins
-		]
-		for i in stats.size():
-			var color := GOLD if i > 2 else WHITE
-			if (i == 0 and v.hull <= 2) or (i == 1 and v.food <= 2):
-				color = Color("ff9577")
-			_center(Rect2(448 + 141 * i, 446, 140, 46), stats[i], 18, color)
+		_tab("view", Rect2(1415, 241, 192, 58), "绘图盒  Tab", Color("206062"), 20)
+		_tab("stores", Rect2(1415, 305, 192, 58), "物资交易  E", Color("923d22"), 20)
+		_store_tabs()
 		_live_hand()
 	elif v.phase == "port":
-		_box(Rect2(28, 897, 463, 79), Color("0d2022e8"), Color("946438"))
-		_type(
-			47,
-			929,
-			"改装 %d 级    /    %s    /    %d 银币" % [v.level, CREW[g.crew], v.coins],
-			18,
-			GOLD,
-			427,
-			0,
-			true
-		)
-		_type(47, 958, "右键拖动环顾    ·    滚轮或 Tab 俯身    ·    H 隐藏界面", 16, WHITE, 427)
-		_button("view", Rect2(622, 904, 356, 71), "俯身规划航线", true, "action", 25)
-		_box(Rect2(1110, 897, 460, 79), Color("0d2022e8"), Color("946438"))
+		_tab("tray_coins", Rect2(1415, 241, 192, 58), "船坞改装  E", Color("833e27"), 20)
+		_slip(Rect2(24, 851, 489, 126))
+		draw_texture_rect(ICON[["compass", "crate", "sail"][g.crew]], Rect2(40, 870, 96, 89), false)
+		_type(154, 904, "随船  ·  %s" % CREW[g.crew], 22, INK, 333, 0, true)
+		_line(153, 917, 323)
+		_type(154, 950, "上方红白筹码可在出海后换物资", 17, Color("88391b"), 332)
+		_tab("view", Rect2(583, 877, 434, 76), "规划航线  ·  绘图盒  Tab", Color("9c3e26"), 24)
+		_slip(Rect2(1087, 851, 489, 126))
 		if g.chart.route.is_empty():
-			_type(1130, 929, "边海来信" if g.story.licensed else "失落的海图", 19, GOLD, 408, 0, true)
-			_type(1130, 958, g.story.objective(), 17, WHITE, 415)
+			_type(1115, 904, "边海来信" if g.story.licensed else "失落的海图", 22, INK, 424, 0, true)
+			_line(1115, 917, 429)
+			_type(1115, 950, g.story.objective(), 18, Color("88391b"), 432)
 		else:
-			_type(1130, 928, "航线 %.1f 海里" % g.remaining(), 18, GOLD, 215, 0, true)
-			_type(1130, 958, "商会补给 +2" if g.bonus() else "俯身可招募、接委托", 16, WHITE, 210)
-			_button("begin", Rect2(1350, 909, 199, 55), "扬帆出港", true, "action", 20)
+			_type(1114, 907, "航线 %.1f 海里" % g.remaining(), 21, INK, 207, 0, true)
+			_type(1114, 943, "商会补给 +2" if g.bonus() else "俯身可招募、接委托", 17, Color("88391b"), 212)
+			_tab("begin", Rect2(1337, 879, 209, 70), "扬帆出港", Color("963520"), 22)
 	else:
-		_box(Rect2(338, 838, 924, 135), Color("0d2022f5"), GOLD, 7)
-		_type(375, 889, "平安靠岸" if v.phase == "banked" else "航行失利", 27, GOLD, 260, 0, true)
-		_type(375, 934, v.note + " 海图已保留。", 20, WHITE, 531)
-		_button("home", Rect2(947, 870, 283, 72), "回到白帆港", true, "action", 22)
-	if _prop != "" and g.modal == "":
-		var tags := {"ink": "拿起羽毛笔", "lamp": "拨动灯芯", "journal": "翻开航海手册", "compass": "俯身规划航线"}
-		var p := get_local_mouse_position()
-		var r := Rect2(clampf(p.x + 13, 20, 1390), p.y - 54, 181, 40)
-		_box(r, Color("0a1d21ec"), EDGE)
-		_center(r, tags[_prop], 17, WHITE)
+		_slip(Rect2(338, 838, 924, 135))
+		_type(375, 889, "平安靠岸" if v.phase == "banked" else "航行失利", 27, INK, 260, 0, true)
+		_type(375, 934, v.note + " 海图已保留。", 20, INK, 531)
+		_tab("home", Rect2(947, 870, 283, 72), "回到白帆港", Color("963520"), 22)
+
+
+func _store_tabs() -> void:
+	var n := 0
+	for i in 3:
+		if v.stores[i] != 1 and not (i == 2 and v.guard):
+			continue
+		var r := Rect2(-6, 589 + 54 * n, 171, 49)
+		_tab(
+			"supply%d" % i,
+			r,
+			"已系护舷索" if v.stores[i] == 2 else v.STORE_TITLES[i] + "  ×1",
+			Color("1e6565") if v.can_use_store(i) else Color("5d4935"),
+			17
+		)
+		n += 1
 
 
 func _live_hand() -> void:
 	for i in v.cards.size():
 		if v.can_play(i):
 			hits["card%d" % i] = g.hand.card_rect(i)
-	_box(Rect2(21, 772, 358, 209), Color("0a2024f5"), EDGE)
-	_type(42, 808, v.event_title, 22, GOLD, 316, 0, true)
-	_wrap(42, 842, g.nav.hint, 17, WHITE, 316)
-	_wrap(42, 917, g.story.sight if g.story.sight != "" else v.event_text, 17, FOAM, 315)
-	_box(Rect2(1224, 772, 355, 209), Color("0a2024f5"), EDGE)
-	var hint: String = g.message
-	if g.story.pending:
-		hint = "红叉仅是目标。看过线索，点图摆船。"
-	elif not g.nav.route.is_empty() and v.ap == 2:
-		hint = "先用一张消耗行动点的牌，再航行。"
-	elif g.nav.route.is_empty():
-		hint = "在纸上选一个目标，或俯身画航线。"
-	_wrap(1240, 810, hint, 17, WHITE, 323)
-	if g.nav.port != "":
-		_button("dock", Rect2(1240, 859, 322, 54), "靠港卸货", true, "action", 21)
-		_button("step", Rect2(1401, 924, 161, 41), "继续航行", g.can_sail(), "quiet", 16)
-	else:
-		_move_buttons(Rect2(1240, 859, 322, 54))
-		_button("retire", Rect2(1401, 924, 161, 41), "结束本轮", true, "quiet", 16)
-	_button(
-		"view", Rect2(1240, 924, 150, 41), "俯身摆船" if g.story.pending else "俯身看图", true, "chosen", 17
-	)
-
-
-func _header() -> void:
-	draw_rect(Rect2(0, 0, 1600, 86), INK)
-	_line(0, 83, 1600, GOLD)
-	draw_texture_rect(EMBLEM, Rect2(24, 8, 66, 66), false)
-	_type(103, 48, "咸得要死", 35, WHITE, 215, 0, true)
-	_type(105, 70, "S A L T Y   A S   T H E   S E A", 12, GOLD, 205)
-	var planning: bool = v.phase == "port"
-	var base: Dictionary = v.CREWS[g.crew]
-	var extra := 2 if v.large_hull else 0
-	var stats := [
-		["船体", str(base.hull + extra) if planning else "%s / %s" % [v.hull, v.max_hull]],
-		[
-			"补给",
-			str(base.food + g.bonus() + extra) if planning else "%s / %s" % [v.food, v.max_food]
-		],
-		[
-			"货物",
-			(
-				"0 / %d" % (base.capacity + 2 * v.level + extra * 2)
-				if planning
-				else "%s / %s" % [v.loot, v.capacity]
-			)
-		],
-		["船桨", str(base.oars + v.level) if planning else str(v.oars)],
-		["银币", str(v.coins)]
-	]
-	for i in stats.size():
-		var x := 327 + i * 176
-		draw_line(Vector2(x, 24), Vector2(x, 61), Color("62817a"), 1.2)
-		_type(x + 20, 49, stats[i][0], 18, DIM, 54)
-		var col := GOLD if i == 4 else WHITE
-		if not planning and ((i == 0 and v.hull <= 2) or (i == 1 and v.food <= 2)):
-			col = Color("ff8961")
-		_type(x + 75, 51, stats[i][1], 25, col, 96, 0, true)
-	_button("help", Rect2(1255, 20, 148, 43), "航海手册", true, "quiet")
-	_button("sound", Rect2(1415, 20, 151, 43), "声音  " + ("开" if g.audio_on else "关"), true, "quiet")
+	for i in 3:
+		if g.hand._active in [[0, 1], [2], [3, 4]][i]:
+			continue
+		var r := Rect2([376, 715, 966][i], 784, [302, 170, 268][i], 35)
+		_box(r, Color("45261c"), EDGE, 7, 2)
+		_box(r.grow(-4), [Color("22534f"), Color("a24629"), Color("553954")][i], Color("bd9956"), 5)
+		_center(r, ["基础手牌   1 · 2", "机缘牌   3", "港口与永久   4 · 5"][i], 17, WHITE, true)
+	tabletop.draw_footer(self)
 
 
 func _tools() -> void:
-	_box(Rect2(32, 101, 1119, 59), Color("102d36f7"), EDGE)
+	_box(Rect2(32, 150, 1119, 52), Color("102d36f7"), EDGE)
 	var x := 43
-	for i in [0, 1, 7, 8, 9, 10, 2, 3, 6, 4, 5]:
-		var w := 92 if i == 1 else (53 if i >= 8 else 69)
+	for i in [0, 1, 7, 8, 9, 10, 11, 2, 3, 6, 4, 5]:
+		var w := 83 if i == 1 else (44 if i in [8, 9, 10] else 63)
 		var enabled: bool = (
 			(i != 7 or v.phase == "sailing")
 			and (i not in [0, 1] or (not g.story.pending and v.phase in ["port", "sailing"]))
 		)
 		_button(
 			"tool%d" % i,
-			Rect2(x, 110, w, 41),
+			Rect2(x, 155, w, 41),
 			TOOLS[i],
 			enabled,
 			"chosen" if g.tool == i else "paper",
 			18
 		)
 		x += w + 6
-	_button("view", Rect2(971, 110, 165, 41), "回到座位  Tab", true, "chosen", 17)
+	_button("view", Rect2(971, 155, 165, 41), "回到座位  Tab", true, "chosen", 17)
 	_type(
-		x, 137, "%.2f  /  %s 里" % [g.remaining(), g.chart.range_limit], 16, GOLD, 966 - x, 1, true
+		x, 182, "%.2f  /  %s 里" % [g.remaining(), g.chart.range_limit], 16, GOLD, 966 - x, 1, true
 	)
 	_box(Rect2(36, 687, 1115, 47), Color("0b2429fa"), EDGE, 6)
 	var name: String = Atlas.title(g.chart.page)
@@ -540,8 +556,8 @@ func _tag(y: int, caption: String) -> void:
 
 
 func _postcard() -> void:
-	_box(Rect2(1197, 142, 343, 183), PAPER, EDGE, 2, 2)
-	draw_texture_rect_region(HARBOR, Rect2(1203, 148, 331, 171), Rect2(0, 0, 1672, 864))
+	_box(Rect2(1197, 176, 343, 149), PAPER, EDGE, 2, 2)
+	draw_texture_rect_region(HARBOR, Rect2(1203, 182, 331, 137), Rect2(0, 0, 1672, 864))
 
 
 func _planning() -> void:
@@ -617,8 +633,8 @@ func _crews() -> void:
 
 
 func _sailing() -> void:
-	_tag(167, "第 %02d 回合    /    %s" % [v.turn, g.location_label()])
-	_type(1200, 223, v.event_title, 32, WHITE, 334, 0, true)
+	_tag(194, "第 %02d 回合    /    %s" % [v.turn, g.location_label()])
+	_type(1200, 239, v.event_title, 32, WHITE, 334, 0, true)
 	_wrap(1200, 265, v.event_text, 18, WHITE, 334)
 	_line(1200, 324, 336)
 	_tag(367, "水流与岸影")
@@ -628,9 +644,8 @@ func _sailing() -> void:
 	_tag(591, "行动记录")
 	_wrap(1200, 631, g.message, 18, WHITE, 335)
 	_type(1200, 711, CREW[g.crew], 19, DIM, 121, 0, true)
-	_type(1350, 711, "行动点", 18, WHITE, 78)
-	for i in 2:
-		_diamond(Vector2(1471 + i * 35, 703), 11, GOLD if i < v.ap else Color("4d6660"))
+	_tab("decks", Rect2(1300, 679, 106, 47), "牌堆", Color("77452b"), 17)
+	_tab("stores", Rect2(1414, 679, 122, 47), "交易  E", Color("21615c"), 17)
 	var advice := "打出一张消耗行动点的牌才能航行。"
 	if g.nav.port != "":
 		advice = "已靠港。卸货结算，或摆船后继续。"
@@ -712,6 +727,12 @@ func _modal() -> void:
 	draw_rect(Rect2(0, 0, 1600, 1000), Color("061319ac"))
 	hits.clear()
 	match g.modal:
+		"exchange":
+			g.exchange.draw(self)
+		"ship":
+			_ship_manifest()
+		"decks":
+			_decks()
 		"talk":
 			_dialogue()
 		"people":
@@ -794,16 +815,26 @@ func _modal() -> void:
 			)
 			_button("people", Rect2(1009, 691, 235, 43), "联系同行者", true, "chosen")
 		"help":
-			_panel("航海手册", "滚轮或 Tab 切换视角   /   右键拖动环顾   /   H 隐藏界面   /   F11 全屏")
+			_panel("航海手册", "滚轮或 Tab 切换视角   /   右键拖动抬头环顾   /   H 隐藏界面   /   F11 全屏")
+			_button("practice", Rect2(971, 194, 285, 49), "试推筹码  ·  不存档", true, "paper", 19)
+			_button("preview", Rect2(341, 766, 286, 56), "预览昼夜与海怪", true, "chosen", 20)
+			_button(
+				"soft_light",
+				Rect2(972, 766, 286, 56),
+				"闪电  ·  " + ("柔和" if g.desk.watch.soft else "标准"),
+				true,
+				"quiet",
+				20
+			)
 			var tips := [
 				["学徒", "先与纪伯交谈。点柳堤、拖画到水闸、用墨笔标浅滩，再到白帆港领船。"],
 				["规划", "选「定向」或「画航线」。从船棋起算，超出虚线圈的部分自动截掉。"],
-				["出航", "出港后每回合先出一张消耗行动点的牌。1–5 出牌，空格航行，F 加速。"],
+				["出航", "基础牌 1、2，机缘牌 3，港口与永久牌 4、5。先花行动点，再按空格航行。"],
 				["推断", "真实船位受水流影响。红叉只记目标，没看到陆地也是线索。J 查看日志。"],
 				["落子", "先点纸面摆船，再选目标。可拖动船棋改判，实际的船不会跟着棋子走。"],
-				["绘图", "墨笔、题注、旗、锚、礁跨局保留。右键撤销。擦除工具能收回棋子。"],
+				["绘图", "墨笔、题注和四种棋子跨局保留。右键撤销。擦除工具能收回棋子。"],
 				["跨页", "按 M 打开九图。航至页边可翻到相邻页，目标距船棋仍受航程限制。"],
-				["靠港", "卸货换银币。沉船或补给耗尽会丢失本轮货物，手稿、船和航历都保留。"],
+				["交易", "出港后按 E 推筹码换牌。打出后释放舱位。点左下遭遇卡翻看弃牌堆。"],
 				["正本", "真正驶入外海后，打开「人物」找弥拉领任务，找鲁克换大船。"]
 			]
 			for i in tips.size():
@@ -823,6 +854,83 @@ func _modal() -> void:
 				true,
 				"action"
 			)
+
+
+func _ship_manifest() -> void:
+	_panel(Story.HULLS[g.story.ship] + "  ·  船坞", "每枚红白筹码代表一格空舱。出海后按 E，推出筹码换物资。")
+	var hold: int = (
+		v.CREWS[g.crew].capacity + 2 * v.level + (4 if v.large_hull else 0)
+		if v.phase == "port"
+		else v.capacity
+	)
+	_box(Rect2(348, 340, 905, 211), PAPER, EDGE, 6, 3)
+	_type(
+		384,
+		390,
+		"改装 %d 级    /    货舱 %d 格    /    银币 %d 枚" % [v.level, hold, v.coins],
+		24,
+		INK,
+		805,
+		0,
+		true
+	)
+	_wrap(384, 436, "改装一级增加 2 个舱位和 1 支船桨，港口补给牌多补 1 份。更换观潮号还能再多装 4 份货，船体和补给各多 2 格。", 20, INK, 812)
+	_type(384, 524, "木箱装载货物     ·     蓝色十字预留物资     ·     红白筹码可交易", 19, RED, 802)
+	if v.phase == "port":
+		var full: bool = v.level >= v.MAX_LEVEL
+		_button(
+			"upgrade",
+			Rect2(360, 605, 408, 73),
+			"改装已满" if full else "交 %d 银币  ·  增加两格货舱" % v.upgrade_cost(),
+			not full and v.coins >= v.upgrade_cost(),
+			"action",
+			20
+		)
+		_button("ship_plan", Rect2(825, 605, 408, 73), "招募船员与规划", true, "paper", 20)
+	else:
+		_button("stores", Rect2(360, 605, 408, 73), "打开物资交易盘", true, "paper", 20)
+		_button("people", Rect2(825, 605, 408, 73), "联系同行者", true, "chosen", 20)
+
+
+func _decks() -> void:
+	_panel("船长的牌堆", "每回合发两枚行动筹码。基础牌冷却后回手，机缘牌每段航行后重抽。")
+	var labels := ["当前遭遇", "机缘牌堆", "弃牌堆  ·  %d" % v.discards.size()]
+	for i in 3:
+		var x := 344 + i * 308
+		for k in range(4, -1, -1):
+			_box(
+				Rect2(x + k * 2, 340 + k * 3, 275, 324),
+				PAPER if k == 0 else Color("be9559"),
+				Color("724b29"),
+				11,
+				2
+			)
+		_box(Rect2(x + 8, 348, 259, 308), Color.TRANSPARENT, EDGE, 6)
+		_center(Rect2(x + 10, 360, 255, 40), labels[i], 22, INK, true)
+		_line(x + 23, 411, 229)
+		if i == 0:
+			_type(x + 21, 455, v.event_title, 23, RED, 235, 1, true)
+			_wrap(x + 24, 494, v.event_text, 17, INK, 226)
+			_wrap(x + 24, 571, g.nav.hint, 17, SEA, 226)
+		elif i == 1:
+			draw_texture_rect(EMBLEM, Rect2(x + 81, 426, 113, 113), false)
+			_wrap(x + 25, 578, "下一张由沿途遭遇决定。本回合的牌在用完或换牌时进入弃牌堆。", 16, INK, 225)
+		else:
+			if v.discards.is_empty():
+				_center(Rect2(x + 10, 468, 255, 91), "尚无弃牌", 20, RED)
+			for j in 6:
+				var n: int = v.discards.size() - 1 - 6 * g.discard_page - j
+				if n >= 0:
+					_type(x + 25, 450 + 35 * j, "%02d   %s" % [n + 1, v.discards[n]], 18, INK, 222)
+	_button("newer_cards", Rect2(957, 689, 130, 44), "较新", g.discard_page > 0, "quiet", 17)
+	_button(
+		"older_cards",
+		Rect2(1096, 689, 130, 44),
+		"较早",
+		(g.discard_page + 1) * 6 < v.discards.size(),
+		"quiet",
+		17
+	)
 
 
 func _panel(title: String, sub: String) -> void:

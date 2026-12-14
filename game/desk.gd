@@ -1,5 +1,6 @@
 extends Node3D
 ## A seated viewpoint over a physical desk. World distances are in millimetres.
+const Diorama = preload("res://game/diorama.gd")
 const Ship = preload("res://game/ship.gd")
 const Surface = preload("res://game/surface.gdshader")
 const Cabin = preload("res://game/cabin.gd")
@@ -11,9 +12,17 @@ const VIEW := Vector2(1600, 1000)
 const SHEET := Vector2(1096, 605)
 const ORIGIN := Vector3(-548, 6, -416)
 const DEPTH := 662.0
-const EYE := Vector3(0, 590, 820)
-const LEAN := Vector3(212, 1080, 410)
+const EYE := Vector3(0, 912, 605)
+const PITCH := 55.85
+const FOV := 48.5
+const TRAVEL_EYE := Vector3(0, 965, 423)
+const LEAN := Vector3(238, 1066, 385)
 const PLANE := Plane(Vector3.UP, ORIGIN.y)
+var watch := preload("res://game/watch.gd").new()
+var village := Diorama.new()
+var harbor := Diorama.new()
+var paper_material := ShaderMaterial.new()
+var bounce := DirectionalLight3D.new()
 var scenery := preload("res://game/scenery.gd").new()
 var boat: Node3D
 var counters := preload("res://game/pins.gd").new()
@@ -60,7 +69,6 @@ func build(ink: Node2D) -> void:
 	sun.shadow_bias = 0.025
 	sun.shadow_normal_bias = 0.5
 
-	var bounce := DirectionalLight3D.new()
 	bounce.name = "Reflected skylight"
 	bounce.position = Vector3(1150, 1540, 1550)
 	add_child(bounce)
@@ -88,6 +96,11 @@ func build(ink: Node2D) -> void:
 	boat = Ship.new()
 	add_child(boat)
 	add_child(counters)
+	add_child(village)
+	harbor.set_harbor()
+	add_child(harbor)
+	add_child(watch)
+	watch.setup(paper_material, scenery, bounce, _materials)
 
 
 func _chart_surface() -> void:
@@ -100,7 +113,7 @@ func _chart_surface() -> void:
 	grain.height = 1024
 	grain.noise = noise
 	grain.seamless = true
-	var mat := ShaderMaterial.new()
+	var mat := paper_material
 	mat.shader = Surface
 	mat.set_shader_parameter("fiber", grain)
 	mat.set_shader_parameter("chart", viewport.get_texture())
@@ -164,8 +177,8 @@ func prop_at(screen: Vector2) -> String:
 func _pose(t: float) -> void:
 	_lean = t
 	camera.position = EYE.lerp(LEAN, t) + Vector3(0, 60, 0) * sin(t * PI)
-	camera.rotation_degrees = Vector3(-lerpf(22, 70, t) + _look.y, _look.x, 0)
-	camera.fov = lerpf(65, 51, t)
+	camera.rotation_degrees = Vector3(-lerpf(PITCH, 70, t) + _look.y, _look.x, 0)
+	camera.fov = lerpf(FOV, 55, t) + maxf(_look.y, 0.) * .33
 
 
 func set_focus(value: bool, animated := true) -> void:
@@ -179,11 +192,13 @@ func set_focus(value: bool, animated := true) -> void:
 		_pose(goal)
 	else:
 		_transition = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-		_transition.tween_method(_pose, _lean, goal, 0.57)
+		_transition.tween_method(_pose, _lean, goal, 0.38)
 
 
 func toggle_lamp() -> bool:
-	return _materials.toggle_lamp()
+	var lit: bool = _materials.toggle_lamp()
+	paper_material.set_shader_parameter("lamplight", lit)
+	return lit
 
 
 func look(delta: Vector2) -> void:
@@ -192,7 +207,7 @@ func look(delta: Vector2) -> void:
 	inspecting = true
 	if _transition:
 		_transition.kill()
-	_look = (_look - delta * .14).clamp(Vector2(-42, -32), Vector2(42, 37))
+	_look = (_look - delta * .14).clamp(Vector2(-42, -22), Vector2(42, 63))
 	_pose(0.0)
 
 
@@ -240,16 +255,18 @@ func sailing_pose(strength: float, elapsed: float, turn: float) -> void:
 	inspecting = false
 	focused = false
 	_lean = 0.
-	var lift := strength
+	# The captain follows the line on the paper. Looking at the horizon
+	# is always a deliberate right-button gesture, even under full sail.
 	camera.position = (
-		EYE + Vector3(16 * sin(elapsed * 2.0), 42 + 8 * sin(elapsed * 4.1), -260) * lift
+		EYE.lerp(TRAVEL_EYE, strength)
+		+ Vector3(3.2 * sin(elapsed * 1.7), 3.6 * sin(elapsed * 2.1), 0.) * strength
 	)
 	camera.rotation_degrees = Vector3(
-		-22. + (11.5 + .34 * sin(elapsed * 3.1)) * lift,
-		turn * 3.0 * lift,
-		(.65 * sin(elapsed * 2.8) + turn * .6) * lift
+		-lerpf(PITCH, 68.0, strength),
+		turn * .66 * strength,
+		(.38 * sin(elapsed * 1.9) + turn * .45) * strength
 	)
-	camera.fov = 65. - 11. * lift
+	camera.fov = lerpf(FOV, 45.75, strength)
 
 
 func piece_hit(pointer: Vector2, base: Vector2, height: float, radius: float) -> bool:
@@ -260,6 +277,14 @@ func piece_hit(pointer: Vector2, base: Vector2, height: float, radius: float) ->
 
 
 func arrange(sheet, drag_index := -1, drag_pos := Vector2.ZERO) -> void:
+	# Only two already printed features have miniatures. Neither follows
+	# a sighting, the current sea area or the simulated position.
+	var home: bool = sheet.page == Vector2i.ZERO and not sheet.zoomed
+	village.visible = home
+	harbor.visible = home
+	village.position = _on_table(Vector2(434, 264))
+	harbor.position = _on_table(Vector2(504, 250))
+	boat.set_stage(scenery.cabin._stage)
 	var entries := []
 	for i in sheet.pins.size():
 		var pin: Dictionary = sheet.pins[i]

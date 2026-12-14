@@ -50,6 +50,7 @@ func build(stage: int) -> void:
 	_grain.clear()
 	_paint.clear()
 	var lamp := OmniLight3D.new()
+	lamp.name = "Skylight"
 	lamp.position = Vector3(0, 530, -590)
 	lamp.light_color = Color("ffc684")
 	lamp.light_energy = 1.45 if stage == 0 else 2.45

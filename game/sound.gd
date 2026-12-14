@@ -95,7 +95,44 @@ func _build_samples() -> void:
 	_ring(measure, 0, 0.113, 0.163, 608)
 	_ring(measure, 0.078, 0.112, 0.159, 765)
 	_cues["measure"] = _player("measure", measure)
+
+	# The wooden base hits first. A softer second contact and a pair of
+	# inharmonic brass partials give the token a little weight on the table.
+	var piece := _blank(.29)
+	_rush(piece, 0., .013, .20, 520., 4280.)
+	_ring(piece, .001, .16, .187, 194.)
+	_ring(piece, .001, .089, .116, 446.)
+	_ring(piece, .003, .284, .060, 1357.)
+	_ring(piece, .003, .132, .029, 2623.)
+	_rush(piece, .042, .012, .066, 310., 2640.)
+	_ring(piece, .043, .086, .053, 319.)
+	_cues["place"] = _player("place", piece)
+
+	# Bake the flash delay, rolling thunder and answering call into one cue.
+	# Muting stops the entire sequence, including the delayed parts.
+	var thunder := _blank(2.14)
+	_rush(thunder, .085, .129, .157, 145., 1220.)
+	_rush(thunder, .091, .50, .46, 39., 261.)
+	_rush(thunder, .152, 1.25, .55, 28., 151.)
+	_rush(thunder, .43, .36, .23, 61., 302.)
+	_rush(thunder, .86, 1.18, .31, 31., 137.)
+	_beast_call(thunder, .38)
+	_cues["thunder"] = _player("thunder", thunder)
 	set_enabled(_enabled)
+
+
+func _beast_call(samples: PackedFloat32Array, at: float) -> void:
+	# A single breath rising out of the rumble. Integrating pitch keeps the
+	# waveform continuous as the note falls beneath the surface.
+	var start := roundi(RATE * at)
+	var phase := 0.
+	for i in range(start, samples.size()):
+		var t := float(i - start) / (samples.size() - start - 1)
+		var hz := 79. + 16. * sin(t * PI) - 27. * t + 1.55 * sin(t * TAU * 6.7)
+		phase += TAU * hz / RATE
+		var breath := smoothstep(0., .32, t) * (1. - smoothstep(.38, 1., t))
+		var voice := sin(phase) + .55 * sin(phase * 2. + .7) + .24 * sin(phase * 3. + 1.3)
+		samples[i] += .064 * breath * (.87 + .13 * sin(t * TAU * 8.)) * voice
 
 
 func set_enabled(value: bool) -> void:
@@ -143,7 +180,7 @@ func play(cue: String) -> void:
 	if not _enabled or not _cues.has(cue):
 		return
 	var player: AudioStreamPlayer = _cues[cue]
-	if cue == "draw" and player.playing:
+	if cue in ["draw", "thunder"] and player.playing:
 		return
 	player.pitch_scale = _rng.randf_range(0.965, 1.035)
 	player.play()

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="176" viewBox="0 0 300 176" fill="none" stroke="#122f3c" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="152" cy="80" r="64" fill="#e5ad56" stroke="none"/>
+  <path fill="#122f3c" stroke="none" d="M24 126l18-4 4-15 4 14 12 3-12 4-4 11-4-10zm215-97 11-4 4-13 4 13 11 4-11 4-4 12-4-12zm22 64 8-3 3-8 3 8 8 3-8 3-3 9-3-9zM30 149l62-9h126l53 6-40 5 21 5-113 8-83-5 17-5z"/>
+  <path stroke="#cc783a" stroke-width="2.8" d="M48 97H20m36 6H34m212 14h31m-39 5h23M157 18l5-9m8 13 8-11m0 15 8-6"/>
+  <!-- A sheaf of wheat -->
+  <g fill="#e5ad56" stroke-width="2.8">
+    <path d="M112 88L77 16m19 31Q78 40 72 27q16 2 24 20zm-3-6Q81 32 83 9q13 12 10 32zm7 16q5-17-1-35-8 13 1 35zm4 7q-21-7-23-19 14 1 23 19zm4 7q6-20 1-28-7 3-1 28z"/>
+    <path d="M93 88L29 64m48 18Q64 86 48 74q18-3 29 8zm-11-4Q59 61 43 60q6 14 23 18zM55 72Q40 58 24 60q6 12 31 12zm37 16q-4-12-19-17 0 11 19 17z"/>
+  </g>
+  <!-- Tapered loaf with diagonal scoring -->
+  <g transform="rotate(-33 90 98)" stroke-width="3.6">
+    <path d="M69 144Q61 97 70 48q12-49 31-26 17 27 10 110-22 43-42 12z" fill="#d77b39"/>
+    <path d="M71 118q-4-72 14-92 11-12 16 9L89 52l14-4q2 9-15 29l15-5q2 9-18 32l11-3-14 30z" fill="#ffcb73" stroke="none"/>
+    <path d="M72 63q8-19 28-20L84 56zm-2 29q8-22 30-21L82 84zm3 25q8-18 24-18l-12 10z" fill="#fff2d1" stroke-width="2"/>
+    <path d="M90 25q-10 8-12 25m-3 17-1 6m0 25v6" stroke="#fff2d1" stroke-width="3"/>
+    <path d="M104 35q8 19 3 48m-3-31 1 17m-3 11v8" stroke-width="1.7"/>
+  </g>
+  <!-- Stoppered water flask -->
+  <g transform="rotate(11 206 122)" stroke-width="3.8">
+    <path d="M193 25h25l-2 22h-21z" fill="#bc6532"/>
+    <path d="M193 45h26l-1 25q-2 9 14 17 17 10 12 49-3 22-35 21-36 0-39-26-6-30 11-44 14-12 12-18z" fill="#317b7a"/>
+    <path d="M196 68q-1 16-13 23-15 14-5 41l8 9q-11-28 5-51l13-10 1-18z" stroke="none" fill="#92c6a6"/>
+    <path d="M223 86q35 37-2 59l-36-2q20 19 45 7 21-11 11-48z" fill="#164657" stroke="none"/>
+    <path d="M191 41h30v12h-30zm1 17h27v9h-27z" fill="#dfaa56"/>
+    <path d="M192 59q12 18 22 0m-15 3 4 7m2-7 4 6m17 32q13 19 1 35m5-31 3 12m-36-85 2 6m8-6-1 6" stroke-width="2"/>
+    <path d="M200 73q-2 9-12 14m-4 6-2 4m38-7q6 3 9 10" stroke="#fff2d1" stroke-width="4"/>
+  </g>
+  <!-- Tied linen sack -->
+  <g stroke-width="3.6">
+    <path fill="#fff2d1" d="M120 61l-12-27 13 3 8-14 12 11 17-5-5 18 12 1-14 16q9 7 20 16 22 18 16 54l9 12-15 2q-57 17-93-3l-15 2 4-14q-7-16 10-41z"/>
+    <path d="M148 36l-8 21 10-2 8-6-9 1zm1 30q12 25 7 51l-11 17-48 5-10-8 4 13q44 22 92 0l9 1-8-12q12-36-35-67z" fill="#dfaa56" stroke="none"/>
+    <path d="M118 57q18-5 35 0l-2 11q-18 5-33-2z" fill="#ce5534"/>
+    <path d="M140 63q26-21 31-6 4 16-31 6zm1 0q-24-25-33-15-7 17 33 15z" stroke="#122f3c" stroke-width="7"/>
+    <path d="M140 63q26-21 31-6 4 16-31 6zm1 0q-24-25-33-15-7 17 33 15z" stroke="#ce5534" stroke-width="3"/>
+    <path d="M123 74l-14 17m22-17-4 13m22-15q9 6 14 18m-22-23 5 28 7-4-7-25zM120 39l5 9m5-18 3 14m15-8-5 10M83 139l18-10m80 12-10-10m-72-31-9 13m76 3 11-7m-12 15 13-9m-8 12 8-6m-7-14 8 15m-13-11 9 16" stroke-width="2"/>
+    <path fill="#ce5534" d="M107 99l23-8 24 8-3 23-21 12-20-12z" stroke-width="2.7"/>
+    <path d="M130 104v21m-7-16h14m-22 4q13 24 30 0m-30 6v-6l6 2m19 0 5-2v6" stroke="#fff2d1" stroke-width="3"/>
+    <circle cx="130" cy="103" r="3.4" stroke="#fff2d1" stroke-width="2.5"/>
+  </g>
+  <path d="M35 157h12m22 7h49m64 2h32m24-4h16m14-9h11" stroke-width="2.3"/>
+</svg>

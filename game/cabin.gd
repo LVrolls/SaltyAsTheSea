@@ -5,6 +5,8 @@ const WOOD = preload("res://art/walnut.png")
 const SKY = preload("res://art/sunset.png")
 const SmallVessels = preload("res://game/small_vessels.gd")
 var _stage := 2
+var _base_energy := 0.
+var _fill: OmniLight3D
 var _vessel: Node3D
 var _finishes: Dictionary = {}
 var _seeded := RandomNumberGenerator.new()
@@ -52,6 +54,8 @@ func _refit() -> void:
 		_curtains()
 	_table()
 	_accessories()
+	_fill = _vessel.find_child("Skylight", true, false) as OmniLight3D
+	_base_energy = _fill.light_energy if _fill else 0.
 
 
 func _shade(at: Vector3, extent: Vector2) -> void:
@@ -208,6 +212,7 @@ func _shell() -> void:
 			)
 	# Window frames should remain warm in the backlight.
 	var fill := OmniLight3D.new()
+	fill.name = "Skylight"
 	fill.position = Vector3(0, 460, -800)
 	fill.light_color = Color("ffb46f")
 	fill.light_energy = 2.3
@@ -382,3 +387,11 @@ func set_horizon(
 	sky.set_shader_parameter("storm", storm)
 	_brig.visible = merchant > .005
 	_brig.scale = Vector3.ONE * maxf(.005, merchant)
+
+
+func watch_light(night: float, bolt: float) -> void:
+	_horizon.material_override.set_shader_parameter("night", night)
+	_horizon.material_override.set_shader_parameter("flash", bolt)
+	if is_instance_valid(_fill):
+		_fill.light_energy = _base_energy * (1. - .84 * night)
+		_fill.light_color = Color("ffc684").lerp(Color("ff9e4e"), night)

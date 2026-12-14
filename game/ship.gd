@@ -1,5 +1,5 @@
 extends Node3D
-## A painted tabletop sloop. +X is the bow. The local origin is the foot of the coin.
+## Hand-painted fleet. +X is the bow. The local origin is the foot of the coin.
 
 const BRASS := Color("#cb8e37")
 const GOLD := Color("#ffdb81")
@@ -9,35 +9,86 @@ const TEAK := Color("#844024")
 const ENAMEL := Color("#16454c")
 const RED := Color("#d92b1b")
 const CREAM := Color("#ffefc5")
-const TIP := Vector3(4, 67, 0)
-const STEM := Vector3(32, 21, 0)
+const SEA := Color("#087993")
+const FOAM := Color("#c9fff1")
+const LAGOON := Color("#15bba9")
+const GILT := Color("#ffefac")
+const VERMILION := Color("#ef3019")
+const CLOTH := Color("#007095")
 
-var _surface := SurfaceTool.new()
+var _stage := -1
+var _moulds: Array[ArrayMesh] = [null, null, null]
+var _model := MeshInstance3D.new()
+var _surface: SurfaceTool
+
+
+# Vertex alpha marks the selectively gilded trim. The paint and the
+# burnished metal share one surface, even on the instanced map markers.
+static func finish() -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode cull_disabled, diffuse_lambert, specular_schlick_ggx;
+void fragment() {
+	float metal = 1.0 - COLOR.a;
+	vec3 base = OUTPUT_IS_SRGB ? COLOR.rgb : pow(COLOR.rgb, vec3(2.2));
+	vec3 r = mat3(INV_VIEW_MATRIX) * reflect(-VIEW, NORMAL);
+	float glint = pow(max(dot(r, normalize(vec3(-.5, .81, -.33))), 0.), 6.);
+	float band = smoothstep(.69, .96, cos(r.x * 7. + r.z * 4.));
+	float edge = pow(1. - clamp(dot(NORMAL, VIEW), 0., 1.), 3.);
+	ALBEDO = base * .91;
+	METALLIC = metal * .55;
+	ROUGHNESS = mix(.64, .24, metal);
+	EMISSION = base * (.16 + .11 * edge + metal * (.26 + .43 * band + .57 * glint));
+}
+"""
+	material.shader = shader
+	return material
 
 
 func _ready() -> void:
-	# Bake all the little brass and wood details into a single draw call.
-	_surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_coin()
-	_hull()
-	_rig()
-	_sails()
-	var finish := StandardMaterial3D.new()
-	finish.vertex_color_use_as_albedo = true
-	finish.vertex_color_is_srgb = true
-	finish.roughness = 0.62
-	finish.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var model := MeshInstance3D.new()
-	model.mesh = _surface.commit()
-	model.material_override = finish
-	add_child(model)
-	_surface = null
+	_model.name = "Vessel"
+	_model.material_override = finish()
+	add_child(_model)
+	var shadow := MeshInstance3D.new()
+	var disc := PlaneMesh.new()
+	disc.size = Vector2(65, 63)
+	var contact := ShaderMaterial.new()
+	contact.shader = preload("res://game/contact.gdshader")
+	disc.material = contact
+	shadow.mesh = disc
+	shadow.position.y = .26
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(shadow)
+	if _stage < 0:
+		set_stage(0)
+
+
+func set_stage(stage: int) -> void:
+	var index := clampi(stage, 0, 2)
+	if _stage == index:
+		return
+	_stage = index
+	if not _moulds[index]:
+		_surface = SurfaceTool.new()
+		_surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_coin()
+		_breakers()
+		_hull()
+		_rig()
+		_surface.index()
+		_moulds[index] = _surface.commit()
+		_surface = null
+	_model.mesh = _moulds[index]
 
 
 # Godot uses clockwise faces. Keep normal direction consistent across the curved strips.
 func _triangle(a: Vector3, b: Vector3, c: Vector3, paint: Color) -> void:
 	var normal := (c - a).cross(b - a).normalized()
 	_surface.set_normal(normal)
+	if paint in [BRASS, GOLD, GILT, BRONZE]:
+		paint.a = 0.0
 	_surface.set_color(paint)
 	_surface.add_vertex(a)
 	_surface.add_vertex(b)
@@ -94,12 +145,35 @@ func _coin() -> void:
 				color
 			)
 		_triangle(Vector3(0, 3.4, 0), _radial(a, 17.4, 3.4), _radial(b, 17.4, 3.4), ENAMEL)
-	for i in 8:
-		var a := TAU * i / 8.0
-		var apex := _radial(a, 19.2 if i % 2 == 0 else 15.4, 3.48)
-		var center := Vector3(0, 3.5, 0)
-		_triangle(center, _radial(a - 0.3, 8, 3.5), apex, BRASS)
-		_triangle(center, apex, _radial(a + 0.3, 8, 3.5), GOLD)
+
+
+func _breakers() -> void:
+	# Two sculpted curls and a bow wave over translucent blue enamel.
+	for side in [-1., 1.]:
+		for i in 22:
+			var p := _crest(i / 22.0, side)
+			var q := _crest((i + 1) / 22.0, side)
+			_quad(p[0], q[0], q[1], p[1], SEA)
+			_quad(p[1], q[1], q[2], p[2], LAGOON)
+			_quad(p[2], q[2], q[3], p[3], FOAM)
+			_quad(p[3], q[3], q[4], p[4], SEA)
+			if i % 4 < 2:
+				_spar(p[1], q[1], .46, FOAM, 4)
+	for side in [-1., 1.]:
+		_spar(Vector3(10, 5, side * 9), Vector3(20, 8, side * 6), 2.25, SEA)
+		_spar(Vector3(11, 6, side * 9), Vector3(20, 9, side * 6), .73, FOAM)
+
+
+func _crest(u: float, side: float) -> Array[Vector3]:
+	var a := (.15 + .72 * u) * PI * side
+	var h := (3.9 + 1.9 * sin(u * TAU * 2.65)) * sin(PI * u)
+	return [
+		_radial(a, 20, 3.4),
+		_radial(a, 17.6, 3.8 + h * .68),
+		_radial(a, 15., 4.1 + h),
+		_radial(a + .04 * side, 13.2, 3.5 + h),
+		_radial(a, 9.2, 3.2)
+	]
 
 
 func _hull() -> void:
@@ -163,65 +237,122 @@ func _hull() -> void:
 
 
 func _rig() -> void:
-	_spar(Vector3(16, 13.5, 0), STEM, 1, TEAK)
-	_spar(Vector3(4, 13, 0), TIP, 1, INK)
-	_spar(Vector3(4, 66, -4), TIP + Vector3.UP, 1.5, GOLD)
-	_spar(Vector3(4, 59, 0), STEM, 0.46, INK)
-	for side in [-1, 1]:
-		_spar(Vector3(4, 52, 0), Vector3(-13, 14, side * 9), 0.29, INK)
-	_spar(Vector3(-23, 17, -5), Vector3(4, 59, 0), 0.37, INK)
-	_spar(Vector3(-22, 16.8, 9), Vector3(5, 16.8, 0), 0.85, TEAK)
-	_spar(Vector3(-22, 53, 3.5), Vector3(5, 58, 0), 0.85, INK)
-	_quad(TIP, TIP + Vector3(-7, 0.5, -1), TIP + Vector3(-7, -5, -1), TIP + Vector3(0, -5, 0), RED)
-	_triangle(TIP + Vector3(-7, -5, -1), TIP + Vector3(-7, 0.5, -1), TIP + Vector3(-18, -2, 1), RED)
+	var stem := Vector3(31, 21, 0)
+	_spar(Vector3(16, 13, 0), stem, 1.2, TEAK)
+	_spar(stem, stem + Vector3(2, 1, 0), 1.45, GILT)
+	for side in [-1., 1.]:
+		_spar(Vector3(18, 14, side * 7), stem, .54, GOLD)
+	match _stage:
+		0:
+			# Fishing lugger with oars, a single swept sail and a sunburst.
+			_mast(3, 54)
+			_sail(
+				Vector3(-20, 42, -14),
+				Vector3(5, 47, -14),
+				Vector3(17, 21, 13),
+				Vector3(-15, 19, 14),
+				VERMILION,
+				true
+			)
+			_spar(Vector3(3, 49, 0), stem, .45, INK)
+			for side in [-1., 1.]:
+				var blade := Vector3(-18, 8, side * 16)
+				_spar(Vector3(5, 14, side * 4), blade, .76, TEAK)
+				_spar(blade, blade + Vector3(-6, -1, side * 2), 1.47, BRASS)
+		1:
+			_mast(2, 68)
+			_sail(
+				Vector3(-23, 50, -15),
+				Vector3(3, 57, -15),
+				Vector3(6, 19, 15),
+				Vector3(-21, 20, 15),
+				CLOTH,
+				true
+			)
+			_sail(Vector3(4, 53, -11), Vector3(5, 53, -11), stem, Vector3(9, 20, 14), CREAM, false)
+			_spar(Vector3(2, 60, 0), stem, .46, INK)
+		2:
+			_mast(-12, 73)
+			_mast(12, 59)
+			for x in [-12., 12.]:
+				var h := 64. if x < 0 else 50.
+				var tint := VERMILION if x < 0 else CREAM
+				_square(x, h - 20., 21., 13., tint, true)
+				_square(x, h, h - 17., 10., CREAM if x < 0 else VERMILION, false)
+			_spar(Vector3(12, 51, 0), stem, .56, INK)
+			_spar(Vector3(-12, 65, 0), Vector3(12, 51, 0), .55, BRASS)
+			for side in [-1., 1.]:
+				_spar(Vector3(-24, 17, side * 6), Vector3(-24, 24, side * 6), 1.18, GOLD)
+				_spar(Vector3(-24, 22, side * 6), Vector3(-24, 25, side * 6), 1.7, GILT)
 
 
-# u goes from mast to outer corner, v from foot to head.
-func _cloth(u: float, v: float, jib: bool) -> Vector3:
-	var foot: Vector3
-	var head: Vector3
-	if jib:
-		foot = Vector3(6, 17.5, 1.8).lerp(Vector3(29, 21, 0), u)
-		head = Vector3(6, 53, 0).lerp(Vector3(7, 53, 0), u)
-	else:
-		foot = Vector3(3, 17.5, 0).lerp(Vector3(-21, 17.5, 9), u)
-		head = Vector3(3, 57.8, 0).lerp(Vector3(-21, 52.5, 3.5), u)
-	var curve := sin(PI * u) * (1.0 - v * 0.85)
-	var p := foot.lerp(head, v)
-	p.z += sin(PI * u) * 1.85 * (1.0 - v) if jib else curve * 7.0
-	p.y += sin(PI * u) * 1.4
-	p.x += sin(PI * v) * (1.8 if jib else 2.8)
+func _mast(x: float, h: float) -> void:
+	var head := Vector3(x, h, 0)
+	_spar(Vector3(x, 13, 0), head, 1.2, INK)
+	_spar(head - Vector3.UP * 2, head + Vector3.UP, 1.81, GILT)
+	for side in [-1., 1.]:
+		_spar(Vector3(x - 9, 15, side * 8), head - Vector3.UP * 10, .41, INK)
+	var a := head - Vector3.UP
+	var b := a + Vector3(-8, 1, -3)
+	var c := b + Vector3(-9, -2, 4)
+	_quad(a, b, b + Vector3(0, -6, 3), a + Vector3(0, -6, 3), VERMILION)
+	_triangle(b, c, b + Vector3(0, -6, 3), RED)
+	_spar(a, b, .5, GILT)
+
+
+func _square(x: float, top: float, bottom: float, width: float, tint: Color, emblem: bool) -> void:
+	_sail(
+		Vector3(x - 7, top, -width * .85),
+		Vector3(x - 10, top, width * .85),
+		Vector3(x + 6, bottom, width),
+		Vector3(x + 10, bottom, -width),
+		tint,
+		emblem
+	)
+
+
+func _sail(a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color, emblem: bool) -> void:
+	var corners: Array[Vector3] = [a, b, c, d]
+	_spar(a, b, .84, INK)
+	if _stage < 2:
+		_spar(b, Vector3(3, b.y, 0), .73, TEAK)
+	_spar(d, c, .82, BRASS)
+	for i in 10:
+		var u := i * .1
+		for j in 8:
+			var v := j * .125
+			var p := _cloth(corners, u, v)
+			var q := _cloth(corners, u + .1, v)
+			var r := _cloth(corners, u + .1, v + .125)
+			var s := _cloth(corners, u, v + .125)
+			var paint := tint.darkened(.22 * v + .05 * (i % 2))
+			if i == 0 or i == 9:
+				paint = paint.darkened(.23)
+			_quad(p, q, r, s, paint)
+			if j == 0:
+				_spar(p, q, .51, BRASS)
+			if j == 7:
+				_spar(p, q, .68, GILT)
+			if i == 9:
+				_spar(q, r, .44, BRASS)
+	if emblem:
+		var center := _cloth(corners, .5, .46)
+		var normal := (b - a).cross(d - a).normalized()
+		var paint := RED if tint == CREAM else CREAM
+		for side in [-1., 1.]:
+			for i in 16:
+				var p := _star(corners, i)
+				var q := _star(corners, i + 1)
+				var lift: Vector3 = normal * side
+				_triangle(center + lift * 1.75, p + lift * .82, q + lift * .82, paint)
+
+
+func _star(corners: Array[Vector3], i: int) -> Vector3:
+	var r := .099 if i % 2 else (.22 if i % 4 else .366)
+	return _cloth(corners, .5 + r * cos(i * PI / 8), .46 + r * sin(i * PI / 8))
+
+
+func _cloth(corners: Array[Vector3], u: float, v: float) -> Vector3:
+	var p := corners[0].lerp(corners[1], u).lerp(corners[3].lerp(corners[2], u), v)
+	p += Vector3(1, .55, .29) * sin(v * PI) * (2.1 + sin(u * PI) * 2.8)
 	return p
-
-
-func _sails() -> void:
-	for jib in [false, true]:
-		for i in 12:
-			var u := i / 12.0
-			var end := (i + 1) / 12.0
-			var cloth: Color = CREAM if jib else RED
-			cloth = cloth.darkened(pow(u, 3.0) * 0.29)
-			for j in 9:
-				var t := j / 9.0
-				var top := (j + 1) / 9.0
-				var a := _cloth(u, t, jib)
-				var b := _cloth(end, t, jib)
-				var c := _cloth(end, top, jib)
-				var d := _cloth(u, top, jib)
-				if jib:
-					_quad(a, d, c, b, cloth)
-				else:
-					_quad(a, b, c, d, cloth)
-			_spar(_cloth(u, 0.055, jib), _cloth(end, 0.055, jib), 0.62, BRASS if jib else GOLD)
-	# Four-point compass motif painted on the red mainsail.
-	for side in [-1, 1]:
-		var lift := Vector3(0, 0, 0.68 * side)
-		var center := _cloth(0.52, 0.49, false) + lift
-		for i in 8:
-			var a := i * TAU / 8.0
-			var b := (i + 1) * TAU / 8.0
-			var radius_a := 0.079 if i % 2 else 0.295
-			var radius_b := 0.295 if i % 2 else 0.079
-			var left := _cloth(0.52 + cos(a) * radius_a, 0.49 + sin(a) * radius_a, false)
-			var right := _cloth(0.52 + cos(b) * radius_b, 0.49 + sin(b) * radius_b, false)
-			_triangle(center, left + lift, right + lift, CREAM)

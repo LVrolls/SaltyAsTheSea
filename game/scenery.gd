@@ -14,6 +14,8 @@ var river := River.new()
 var islands: Dictionary = {}
 var rain := MeshInstance3D.new()
 var storm := 0.
+var blue := 0.
+var insolation := 1.
 var sea
 var cabin
 var sun: DirectionalLight3D
@@ -148,11 +150,8 @@ func blend(
 		# Looking out over the bow. End flush with the first coastal frame.
 		sea.mat.set_shader_parameter("course", Vector4(0., 150. - river.position.z * .001, 1., 0.))
 		sea.mat.set_shader_parameter("wake", Vector3.ZERO)
-	sun.light_energy = lerpf(.18, .48, light)
-	sun.light_color = Color("ffeed7").lerp(Color("d3edff"), maxf(day, storm))
-	ambient.ambient_light_color = Color("f9e9d9").lerp(
-		Color("99b6ce"), storm * .85 + day * (1. - storm) * .21
-	)
+	insolation = light
+	blue = day
 	rain.visible = storm > .04
 	rain.material_override.set_shader_parameter("storm", storm)
 	_effect = a.effect if t < .5 else b.effect

@@ -34,6 +34,9 @@ const VOYAGE := [
 	"event_text",
 	"note",
 	"cards",
+	"stores",
+	"guard",
+	"discards",
 	"_journal_turn",
 	"_at_port"
 ]
@@ -130,6 +133,9 @@ func read(voyage, nav, chart) -> Dictionary:
 	var data := _read_checked(_path, VERSION)
 	if data.is_empty() or data.has("error"):
 		return data
+	# v0.4.0 used the same envelope but kept no stores or discard history.
+	if data.get("voyage") is Dictionary:
+		data.voyage.merge({"stores": [0, 0, 0], "guard": false, "discards": []})
 	if not _valid(data, voyage, nav, chart):
 		return {"error": "存档数据无效。"}
 	# A prior in-flight checkpoint may have shared the route. Let the next
@@ -240,6 +246,7 @@ static func _valid(data: Dictionary, voyage, nav, chart) -> bool:
 		and crew >= 0
 		and crew < voyage.CREWS.size()
 		and p.get("sound", true) is bool
+		and p.get("soft_light", false) is bool
 		and p.get("sponsor", false) is bool
 		and _plain(p)
 	)
@@ -274,18 +281,42 @@ static func _valid_voyage(v: Dictionary, voyage) -> bool:
 		or v.hull > v.max_hull
 		or v.loot > v.capacity
 		or v.ap > 2
+		or v.stores.size() != 3
+		or v.discards.size() > v.turn
 	):
 		return false
+	var occupied: int = v.loot
+	for i in v.stores.size():
+		var status = v.stores[i]
+		if not status is int or status < 0 or status > 2:
+			return false
+		if status == 1:
+			occupied += i + 1
+	if occupied > v.capacity or (v.guard and v.stores[2] != 2):
+		return false
 	if v.phase != "sailing":
-		return v.cards.is_empty() and v.ap == 0 and v.loot == 0
+		return (
+			v.cards.is_empty()
+			and v.ap == 0
+			and v.loot == 0
+			and v.stores == [0, 0, 0]
+			and v.discards.is_empty()
+		)
 	if v.turn == 0 or v.hull == 0 or (v.food == 0 and not v._at_port) or v.cards.size() != 5:
 		return false
 	var keys := ["survey", voyage.CREWS[v.build_id].skill, "", "supply", "journal"]
 	for i in v.cards.size():
 		var card = v.cards[i]
-		if not card is Dictionary or not card.get("key") is String or card.key not in voyage.DEFINITIONS:
+		if (
+			not card is Dictionary
+			or not card.get("key") is String
+			or card.key not in voyage.DEFINITIONS
+		):
 			return false
-		if (i != 2 and card.key != keys[i]) or card.get("kind") != ["基础", "基础", "机缘", "港口", "永久"][i]:
+		if (
+			(i != 2 and card.key != keys[i])
+			or card.get("kind") != ["基础", "基础", "机缘", "港口", "永久"][i]
+		):
 			return false
 		var def: Array = voyage.DEFINITIONS[card.key]
 		if card.get("title") != def[0] or card.get("icon") != def[1] or card.get("cost") != def[2]:
@@ -295,6 +326,21 @@ static func _valid_voyage(v: Dictionary, voyage) -> bool:
 		if not card.get("rate") is int or card.rate < 0 or card.rate > 100:
 			return false
 		if not card.get("cooldown") is int or card.cooldown < 0 or card.cooldown > 2:
+			return false
+	if v.cards[2].key not in voyage.EVENTS[v.event_key][3]:
+		return false
+	# Legacy saves may be missing old draws. Every known discard must still
+	# come from an opportunity pool and cannot outnumber the resolved hands.
+	if not v.cards[2].used and v.discards.size() == v.turn:
+		return false
+	if v.cards[2].used and not v.discards.is_empty() and v.discards.back() != v.cards[2].title:
+		return false
+	var titles := {}
+	for event in voyage.EVENTS.values():
+		for key in event[3]:
+			titles[voyage.DEFINITIONS[key][0]] = true
+	for title in v.discards:
+		if not title is String or not titles.has(title):
 			return false
 	return true
 
@@ -326,7 +372,7 @@ static func _valid_chart(n: Dictionary, c: Dictionary) -> bool:
 	if c.last_target != Vector2.INF and not Atlas.inside(c.last_target):
 		return false
 	for pin in c.pins:
-		if not pin is Dictionary or not pin.get("kind") is int or pin.kind not in [0, 1, 2]:
+		if not pin is Dictionary or not pin.get("kind") is int or pin.kind not in [0, 1, 2, 3]:
 			return false
 		if not pin.get("pos") is Vector2 or not Atlas.inside(pin.pos):
 			return false
@@ -362,7 +408,10 @@ static func _plain(value, depth := 0) -> bool:
 	if value is Dictionary:
 		for key in value:
 			# Dot-assignment (e.g. prefs.story = ...) creates StringName keys.
-			if typeof(key) not in [TYPE_STRING, TYPE_STRING_NAME] or not _plain(value[key], depth + 1):
+			if (
+				typeof(key) not in [TYPE_STRING, TYPE_STRING_NAME]
+				or not _plain(value[key], depth + 1)
+			):
 				return false
 	elif value is Array:
 		for item in value:
