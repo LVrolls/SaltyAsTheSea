@@ -5,6 +5,16 @@ const PACKAGE := "SaltyAsTheSea-Windows-x64.zip"
 
 
 func _initialize() -> void:
+	if "--licenses-only" in OS.get_cmdline_user_args():
+		var file := FileAccess.open("res://GODOT-LICENSES.txt", FileAccess.WRITE)
+		if not file:
+			push_error("Cannot write license file")
+			quit(1)
+			return
+		file.store_string(_licenses())
+		file.close()
+		quit(0)
+		return
 	var package := ZIPPacker.new()
 	var output := OUTPUT + PACKAGE
 	if package.open(output) != OK:

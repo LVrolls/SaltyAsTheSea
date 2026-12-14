@@ -57,6 +57,7 @@ var last_success := false
 var build_id := 0
 var sponsored := false
 var location := "白帆港"
+var event_key := "port"
 var event_title := ""
 var event_text := ""
 var note := ""
@@ -115,6 +116,7 @@ func _card(key: String, kind: String) -> Dictionary:
 
 
 func _deal(key: String) -> void:
+	event_key = key
 	var event: Array = EVENTS[key]
 	event_title = event[0]
 	event_text = event[1]
@@ -246,14 +248,17 @@ func can_move() -> bool:
 	return phase == "sailing" and ap < 2 and food > 0
 
 
-func advance(encounter: Dictionary) -> bool:
-	if not can_move() or not encounter.get("type") is String:
+func advance(encounter: Dictionary, carry_on := false) -> bool:
+	# Selecting continuous sailing explicitly passes only uneventful hands.
+	var coast := carry_on and phase == "sailing" and food > 1 and ap == 2 and event_key == "calm"
+	if (not can_move() and not coast) or not encounter.get("type") is String:
 		return false
 	var key: String = encounter.type
 	if key not in EVENTS or key == "start" or not encounter.get("name", "") is String:
 		return false
 	turn += 1
 	food -= 1
+	event_key = key
 	_at_port = key == "port"
 	location = encounter.get("name", "")
 	if location.is_empty():
@@ -303,6 +308,7 @@ func home() -> bool:
 	if phase != "lost" and phase != "banked":
 		return false
 	phase = "port"
+	event_key = "port"
 	turn = 0
 	location = "白帆港"
 	note = ""

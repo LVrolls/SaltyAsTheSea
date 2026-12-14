@@ -7,3 +7,4 @@
 *.exe
 *.zip
 .DS_Store
+/GODOT-LICENSES.txt

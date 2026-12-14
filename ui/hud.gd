@@ -26,6 +26,7 @@ const DIM := Color("a8bcb2")
 const CREW := ["天文学者", "商人", "探险家"]
 const SKILL := ["观星测绘 · 每回合可用", "沿途交易 · 大货舱", "跳帮夺货 · 加固船体"]
 const TOOLS := ["点选航点", "手绘航线", "墨笔", "题注", "撤销", "清航线", "擦除"]
+const HEADINGS := ["东", "东南", "南", "西南", "西", "西北", "北", "东北"]
 var g
 var v
 var hits := {}
@@ -33,6 +34,8 @@ var hover := ""
 var focus_text: LineEdit
 var as_hand := false
 var _prop := ""
+var _cruise_area := Rect2()
+var _cruise_hint := false
 
 
 func build(controller) -> void:
@@ -143,17 +146,23 @@ func _button(id: String, r: Rect2, t: String, active := true, style := "plain", 
 
 
 func hit(p: Vector2) -> String:
+	if g.travelling:
+		for id in ["skip", "stop"]:
+			if hits.has(id) and hits[id].has_point(p) and (id == "skip" or g.cruising):
+				return id
+		return ""
 	var raised: String = g.hand.raised_card_at(p)
 	if raised != "" and hits.has(raised):
 		return raised
 	for k in hits:
-		if hits[k].has_point(p):
+		if k not in ["skip", "stop"] and hits[k].has_point(p):
 			return k
 	return ""
 
 
 func clear_hover() -> void:
 	_prop = ""
+	_cruise_hint = false
 	hover = ""
 	g.hand.set_hover("")
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
@@ -161,16 +170,20 @@ func clear_hover() -> void:
 
 func point(p: Vector2) -> void:
 	var key := hit(p)
-	var prop: String = g.desk.prop_at(p) if key == "" and g.modal == "" else ""
-	if hover != key or prop != _prop:
+	var on_deck: bool = not g.travelling and g.modal == ""
+	var hint: bool = on_deck and _cruise_area.has_point(p)
+	var prop: String = g.desk.prop_at(p) if on_deck and not hint and key == "" else ""
+	if hover != key or prop != _prop or hint != _cruise_hint:
+		_cruise_hint = hint
 		_prop = prop
 		hover = key
-		g.hand.set_hover(key)
+		if not g.travelling:
+			g.hand.set_hover(key)
 		queue_redraw()
 	var cursor := Input.CURSOR_ARROW
 	if hover != "" or _prop != "":
 		cursor = Input.CURSOR_POINTING_HAND
-	elif g.on_sheet(p) and g.modal == "":
+	elif on_deck and not hint and g.on_sheet(p):
 		cursor = Input.CURSOR_CROSS
 	Input.set_default_cursor_shape(cursor)
 
@@ -179,6 +192,13 @@ func _draw() -> void:
 	if not g:
 		return
 	hits.clear()
+	_cruise_area = Rect2()
+	# The next encounter can already be resolved while the ship is moving.
+	# Keep both this overlay and the card atlas independent of that state.
+	if g.travelling:
+		if not as_hand and not g.hidden_ui:
+			_travel_view()
+		return
 	if as_hand:
 		draw_set_transform(Vector2(-35, -745))
 		_cards()
@@ -194,6 +214,54 @@ func _draw() -> void:
 	if not g.save_warning.is_empty():
 		_box(Rect2(260, 86, 660, 39), RED, GOLD)
 		_center(Rect2(260, 86, 660, 39), g.save_warning, 17, WHITE)
+
+
+func _travel_view() -> void:
+	var width := 764 if g.cruising else 614
+	var x := 800.0 - width * 0.5
+	var y := 902.0
+	var panel := Rect2(x, y, width, 72)
+	_box(Rect2(panel.position + Vector2(0, 4), panel.size), Color("160e0877"), Color.TRANSPARENT, 9)
+	_box(panel, Color("0a2024ef"), EDGE, 9)
+	var center := Vector2(x + 36, y + 36)
+	draw_circle(center, 22, INK, false, 3, true)
+	draw_circle(center, 22, EDGE, false, 1.3, true)
+	for i in 8:
+		var tick := Vector2.from_angle(i * PI / 4.0)
+		draw_line(center + tick * 19, center + tick * 22, GOLD if i % 2 == 0 else DIM, 1.4, true)
+	var forward := Vector2.from_angle(g.travel_heading)
+	var across := forward.orthogonal() * 5
+	draw_colored_polygon([center + across, center - across, center - forward * 15], FOAM)
+	draw_colored_polygon([center + across, center - across, center + forward * 18], GOLD)
+	draw_circle(center, 2.5, INK)
+
+	var heading: String = HEADINGS[posmod(roundi(g.travel_heading / (PI / 4.0)), 8)]
+	var label := ("连航" if g.cruising else "航行") + " · " + heading
+	_type(x + 72, y + 33, label, 19, GOLD, 106, 0, true)
+	_type(x + 182, y + 33, "已航 %.2f 海里" % g.travel_miles, 16, DIM, 124)
+	_type(x + 310, y + 33, "距航点 %.2f 海里" % g.travel_target, 16, WHITE, 140, 2)
+	var start := Vector2(x + 72, y + 51)
+	var end := Vector2(x + 450, y + 51)
+	var marker := start.lerp(end, clampf(g.travel_progress, 0.0, 1.0))
+	draw_line(start, end, Color("476266"), 3.0, true)
+	draw_line(start, marker, GOLD, 3.0, true)
+	_diamond(marker, 5, GOLD)
+	_button("skip", Rect2(x + 470, y + 15, 128, 42), "跳过本段  空格", true, "quiet", 16)
+	if g.cruising:
+		_button("stop", Rect2(x + 607, y + 15, 141, 42), "本段后停船  Esc", true, "plain", 16)
+
+
+func _move_buttons(r: Rect2) -> void:
+	var enabled: bool = v.can_move() and not g.nav.route.is_empty()
+	var button_size := Vector2((r.size.x - 10) * 0.5, r.size.y)
+	_cruise_area = Rect2(r.end - button_size, button_size)
+	_button("step", Rect2(r.position, button_size), "航行一步", enabled, "action", 20)
+	_button("cruise", _cruise_area, "驶向航点  F", enabled, "chosen", 18)
+	if _cruise_hint and g.modal == "":
+		var tip := Rect2(r.position.x, r.position.y - 53, r.size.x, 44)
+		_box(tip, Color("0a1d21fa"), GOLD)
+		_center(tip, "快速通过平静回合，照扣补给，遇事停船", 16, WHITE)
+		_diamond(Vector2(_cruise_area.get_center().x, tip.end.y), 4, GOLD)
 
 
 func _chart_view() -> void:
@@ -219,7 +287,7 @@ func _captain() -> void:
 	# Leave the entire window, parchment and physical props exposed.
 	_box(Rect2(25, 23, 273, 64), Color("0a1d21e8"), EDGE, 7)
 	draw_texture_rect(EMBLEM, Rect2(34, 28, 54, 54), false)
-	var title: String = "白帆港" if v.phase == "port" else v.location
+	var title: String = "白帆港" if v.phase == "port" else g.location_label()
 	_type(104, 53, title, 22, WHITE, 170, 0, true)
 	var nth: int = v.runs + 1 if v.phase == "port" else v.runs
 	var subtitle := "第 %02d 航次" % nth
@@ -229,7 +297,7 @@ func _captain() -> void:
 	_button("help", Rect2(1328, 25, 130, 44), "航海手册", true, "quiet", 17)
 	_button("sound", Rect2(1468, 25, 107, 44), "声音 " + ("开" if g.audio_on else "关"), true, "quiet", 17)
 	if v.phase == "sailing":
-		_box(Rect2(442, 21, 716, 46), Color("0b1c20e8"), Color("ae865edd"))
+		_box(Rect2(442, 446, 716, 46), Color("0b1c20e8"), Color("ae865edd"))
 		var stats := [
 			"船体 %d/%d" % [v.hull, v.max_hull],
 			"补给 %d/%d" % [v.food, v.max_food],
@@ -241,7 +309,7 @@ func _captain() -> void:
 			var color := GOLD if i > 2 else WHITE
 			if (i == 0 and v.hull <= 2) or (i == 1 and v.food <= 2):
 				color = Color("ff9577")
-			_center(Rect2(448 + 141 * i, 21, 140, 46), stats[i], 18, color)
+			_center(Rect2(448 + 141 * i, 446, 140, 46), stats[i], 18, color)
 		_live_hand()
 	elif v.phase == "port":
 		_box(Rect2(28, 897, 463, 79), Color("0d2022e8"), Color("946438"))
@@ -271,11 +339,11 @@ func _captain() -> void:
 		_type(375, 934, v.note + " 海图已保留。", 20, WHITE, 531)
 		_button("home", Rect2(947, 870, 283, 72), "回到白帆港", true, "action", 22)
 	if _prop != "" and g.modal == "":
-		var tag: String = {"ink": "拿起羽毛笔", "lamp": "拨动灯芯", "journal": "翻开航海手册", "compass": "俯身规划航线"}[_prop]
+		var tags := {"ink": "拿起羽毛笔", "lamp": "拨动灯芯", "journal": "翻开航海手册", "compass": "俯身规划航线"}
 		var p := get_local_mouse_position()
 		var r := Rect2(clampf(p.x + 13, 20, 1390), p.y - 54, 181, 40)
 		_box(r, Color("0a1d21ec"), EDGE)
-		_center(r, tag, 17, WHITE)
+		_center(r, tags[_prop], 17, WHITE)
 
 
 func _live_hand() -> void:
@@ -292,7 +360,8 @@ func _live_hand() -> void:
 		hint = "未靠港。试着测绘，再点选新航点。"
 	elif v.ap == 2 and v.turn == 1:
 		hint = "先打出一张消耗行动点的牌，然后航行。"
-	_wrap(1240, 831, hint, 17, WHITE, 323)
+	if not _cruise_hint or g.nav.port != "":
+		_wrap(1240, 831, hint, 17, WHITE, 323)
 	_button("view", Rect2(1240, 921, 150, 40), "俯身看图", true, "quiet", 17)
 	if g.nav.port != "":
 		_button("dock", Rect2(1240, 858, 322, 55), "靠港卸货", true, "action", 21)
@@ -305,8 +374,7 @@ func _live_hand() -> void:
 			16
 		)
 	else:
-		var enabled: bool = v.can_move() and not g.nav.route.is_empty()
-		_button("step", Rect2(1240, 858, 322, 55), "航行一步", enabled, "action", 21)
+		_move_buttons(Rect2(1240, 858, 322, 55))
 		_button("retire", Rect2(1401, 921, 161, 40), "放弃本轮", true, "quiet", 16)
 
 
@@ -427,7 +495,7 @@ func _crews() -> void:
 
 
 func _sailing() -> void:
-	_tag(169, "第 %02d 回合    /    %s" % [v.turn, v.location])
+	_tag(169, "第 %02d 回合    /    %s" % [v.turn, g.location_label()])
 	_type(1200, 234, v.event_title, 34, WHITE, 334, 0, true)
 	_wrap(1200, 279, v.event_text, 20, WHITE, 334)
 	_line(1200, 348, 336)
@@ -448,7 +516,8 @@ func _sailing() -> void:
 		advice = "航线已尽，尚未靠港。可先测绘，再点选新航点。"
 	elif v.can_move():
 		advice = "结束回合，沿航线前进并消耗 1 补给"
-	_wrap(1200, 783, advice, 18, GOLD, 336)
+	if not _cruise_hint or g.nav.port != "":
+		_wrap(1200, 783, advice, 18, GOLD, 336)
 	if g.nav.port != "":
 		_button("dock", Rect2(1200, 830, 336, 60), "靠 港 卸 货", true, "action", 24)
 		_button(
@@ -460,14 +529,7 @@ func _sailing() -> void:
 			17
 		)
 	else:
-		_button(
-			"step",
-			Rect2(1200, 833, 336, 65),
-			"航 行 一 步",
-			v.can_move() and not g.nav.route.is_empty(),
-			"action",
-			24
-		)
+		_move_buttons(Rect2(1200, 833, 336, 65))
 		_button("retire", Rect2(1200, 910, 336, 32), "放弃本轮", true, "quiet", 15)
 
 
@@ -539,13 +601,14 @@ func _modal() -> void:
 			["船标", "它显示推算位置。洋流会使船偏航，明显地标进入视野后会自动记下。"],
 			["测绘", "晴天测纬，沿岸测经。校正船标后，船会重新朝下一个航点驶去。"],
 			["出牌", "每回合有 2 点。基础牌会冷却，机缘牌每回合换新，港口牌每轮补发。"],
+			["连航", "按 F 驶向航点，逐回合扣补给，遇事停船。空格跳过本段动画，Esc 在本段后停船。"],
 			["成长", "船长手记可保留常驻增益，或本轮消耗。银币可升级船舱、船桨与港口。"],
 			["撤离", "进入港口后卸货换钱。船体归零或在海上耗尽补给会失去本轮货物。"],
 			["视角", "右键拖动环顾。滚轮或 Tab 切换视角，H 隐藏界面。1 至 5 出牌，F11 全屏。"]
 		]
 		for i in tips.size():
-			_type(410, 311 + 54 * i, tips[i][0], 19, GOLD, 90, 0, true)
-			_type(502, 311 + 54 * i, tips[i][1], 19, WHITE, 694)
+			_type(410, 304 + 48 * i, tips[i][0], 19, GOLD, 90, 0, true)
+			_type(502, 304 + 48 * i, tips[i][1], 19, WHITE, 694)
 		_button("back", Rect2(655, 731, 290, 60), "返回航海桌", true, "action", 21)
 	else:
 		_box(Rect2(508, 365, 584, 278), INK, GOLD, 9, 2)

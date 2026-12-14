@@ -3,6 +3,7 @@ extends SceneTree
 ## project coordinates. A fresh temporary slot keeps player progress separate.
 const Table = preload("res://table.tscn")
 const Save = preload("res://game/save.gd")
+const Navigation = preload("res://game/navigation.gd")
 var game
 var errors := 0
 var path := "user://table-test-%d-%d.save" % [OS.get_process_id(), Time.get_ticks_usec()]
@@ -38,11 +39,15 @@ func _open(probe_seat := false) -> void:
 		await _check_view(false)
 		game.act("tool4")
 		_check(game.chart.strokes.is_empty(), "undo seated ink")
+	await _focus_chart()
+	_check(initial.distance_to(game.desk.screen_for(sample)) > 1.0, "focus changes projection")
+
+
+func _focus_chart() -> void:
 	game.desk.set_focus(true, false)
 	game._refresh(false)
 	await process_frame
 	await process_frame
-	_check(initial.distance_to(game.desk.screen_for(sample)) > 1.0, "focus changes projection")
 
 
 func _pointer(at: Vector2, down: bool, shift := false) -> void:
@@ -189,6 +194,135 @@ func _check_view(focused: bool) -> void:
 		)
 
 
+func _step(probe_input := false) -> void:
+	var turn: int = game.v.turn
+	var rations: int = game.v.food
+	var edit_point: Vector2 = game.desk.screen_for(game.chart.pixel(Vector2(2, 1)))
+	await _choose("step")
+	_check(game.travelling and not game.cruising, "single step starts travel")
+	_check(game.v.turn == turn + 1 and game.v.food == rations - 1, "commit one turn immediately")
+	_check(not game.hand.visible and game.hud.hits.has("skip"), "travel replaces hand with skip")
+	for id in ["step", "cruise", "retire", "card0", "card2"]:
+		_check(not game.hud.hits.has(id), "hidden during travel: " + id)
+	if probe_input:
+		var planned: Array = game.nav.route.duplicate()
+		if game._lead > 0.:
+			await create_timer(game._lead + .08).timeout
+		var progress: float = game.travel_progress
+		_check(progress >= 0.0 and progress < 1.0, "animation in progress")
+		_key(KEY_3)
+		_key(KEY_3)
+		game.act("card2")
+		game.act("step")
+		game.act("cruise")
+		game.act("tool5")
+		await _click(edit_point, true)
+		_check(game.travel_progress > progress, "camera advances between frames")
+		_check(game.nav.route == planned and game.chart.route == planned, "no course edits in transit")
+		_check(game.v.ap == 2 and not game.v.cards[2].used, "no cards during travel")
+		# Closing the game during the camera movement must not roll back the turn.
+		var recorded := Navigation.new()
+		var voyage = game.Voyage.new()
+		var sheet = game.Chart.new()
+		var prefs: Dictionary = game.save.read(voyage, recorded, sheet)
+		sheet.free()
+		_check(
+			(
+				not prefs.has("error")
+				and voyage.turn == turn + 1
+				and voyage.food == rations - 1
+				and recorded.estimated == game.nav.estimated
+				and is_equal_approx(recorded.course, game.nav.course)
+			),
+			"checkpoint commits before animation ends"
+		)
+		_key(KEY_SPACE)
+		_key(KEY_SPACE)
+		await process_frame
+		await process_frame
+		_check(game.hand.visible and game.hud.hits.has("card0"), "skip restores playable cards")
+	else:
+		await _choose("skip")
+	_check(not game.travelling and not game.cruising, "single travel segment complete")
+	_check(game.v.turn == turn + 1 and game.v.food == rations - 1, "skip does not move twice")
+
+
+func _calm_start(turns: int) -> void:
+	# Isolate the stop/continue decision from incidental weather or pirates.
+	var probe := Navigation.new()
+	for seed_value in range(128):
+		probe.begin(game.nav.route, seed_value)
+		var calm := true
+		for i in range(turns):
+			if probe.step(true).type != "calm":
+				calm = false
+				break
+		if calm:
+			game.nav._rng.seed = seed_value
+			return
+	_check(false, "no calm start for cruise fixture")
+
+
+func _check_cruise() -> void:
+	var waypoint := Vector2(0.65, 0)
+	await _click_paper(game.chart.pixel(waypoint))
+	await _choose("light")
+	await _choose("begin")
+	_calm_start(2)
+	await _choose("card2")
+	await _choose("cruise")
+	_check(game.travelling and not game.hand.visible, "cruise hides hand")
+	await _choose("skip")
+	_check(
+		(
+			not game.travelling
+			and not game.cruising
+			and game.nav.estimated.is_equal_approx(waypoint)
+			and is_equal_approx(game.nav.distance, 0.65)
+			and game.nav.route == [game.chart.LIGHT]
+		),
+		"cruise pauses at a short waypoint without consuming the next leg"
+	)
+	await _choose("card2")
+	await _choose("cruise")
+	_check(game.cruising and game.hud.hits.has("stop"), "manual stop available on open sea")
+	await _choose("stop")
+	_check(game.travelling and not game.cruising, "stop keeps the current segment playing")
+	await _choose("skip")
+	_check(
+		not game.travelling and game.v.turn == 3 and is_equal_approx(game.nav.distance, 1.65),
+		"stopped cruise travels exactly one more mile"
+	)
+	await _choose("retire")
+	await _choose("confirm")
+	_check(game.v.phase == "lost" and game.v.loot == 0, "abandoned cargo")
+	await _choose("home")
+
+
+func _check_auto_advance() -> void:
+	await _focus_chart()
+	await _choose("light")
+	await _choose("begin")
+	_calm_start(1)
+	await _choose("card2")
+	var rations: int = game.v.food
+	await _choose("cruise")
+	_check(game.travelling and game.cruising, "continuous sailing begins")
+	await _choose("skip")
+	_check(game.travelling and game.v.turn == 3, "calm sea continues into the next segment")
+	await _choose("skip")
+	_check(
+		(
+			not game.travelling
+			and not game.cruising
+			and game.v.food == rations - 2
+			and game.nav.distance == 2.0
+			and game.v.location == "拾贝滩"
+		),
+		"sighting interrupts cruise after two turns"
+	)
+
+
 func _flow() -> void:
 	await _open(true)
 	await _choose("help")
@@ -243,10 +377,12 @@ func _flow() -> void:
 	await _choose("card4")
 	await _choose("card1")
 	_check(game.v.loot == 3, "permanent item and trade")
-	await _choose("step")
+	await _step(true)
 	await _choose("card0")
 	_check(game.v.ap == 1 and game.nav.estimated == game.chart.marker, "observed location")
 	var progress: Vector2 = game.chart.marker
+	var course: float = game.nav.course
+	_check(not is_zero_approx(course), "current changes the initial easterly course")
 	_check(game.save_warning == "", "mid-turn save")
 	game.queue_free()
 	await process_frame
@@ -255,31 +391,28 @@ func _flow() -> void:
 		game.chart.marker == progress and game.v.ap == 1 and game.v.loot == 3 and game.v.turn == 2,
 		"restart mid turn"
 	)
-	await _choose("step")
+	_check(is_equal_approx(game.nav.course, course), "heading restored after restart")
+	await _step()
 	for i in range(6):
 		if game.v.phase != "sailing" or game.nav.port != "":
 			break
 		await _choose("card2")
-		await _choose("step")
+		await _step()
 	_check(game.chart.landmarks.has("拾贝滩"), "coastal sighting")
 	_check(game.nav.port == "灯塔港", "estimated route to port")
 	await _choose("dock")
 	var earned: int = game.v.coins
 	_check(earned >= 5 and game.v.phase == "banked", "bank cargo")
 	await _choose("home")
+	await _focus_chart()
 	await _choose("upgrade")
 	_check(game.v.coins == earned - 5 and game.v.level == 1, "upgrade")
-	await _choose("light")
-	await _choose("begin")
-	await _choose("card2")
-	await _choose("retire")
-	await _choose("confirm")
-	_check(game.v.phase == "lost" and game.v.loot == 0, "abandoned cargo")
-	await _choose("home")
+	await _check_cruise()
 	_check(
 		game.v.runs == 2 and game.chart.marks.size() == 1 and game.chart.strokes.size() == 1,
 		"knowledge stays"
 	)
+	await _check_auto_advance()
 	_check(game.save_warning == "", "end save")
 	game.queue_free()
 	await process_frame

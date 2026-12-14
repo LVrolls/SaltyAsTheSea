@@ -17,6 +17,7 @@ const BOWSPRIT := Vector3(-75, 31, 0)
 const FORE := Vector3(-24, 110, 0)
 const MAIN := Vector3(17, 125, 0)
 
+var pirate := false
 var _surface := SurfaceTool.new()
 
 
@@ -96,10 +97,10 @@ func _hull() -> void:
 			var bilge_a := Vector3(p.x * .92, p.y * .29, p.z * 1.04)
 			var bilge_b := Vector3(q.x * .92, q.y * .29, q.z * 1.04)
 			_panel(keel_a, keel_b, bilge_b, bilge_a, TAR)
-			_panel(bilge_a, bilge_b, q, p, WOOD)
+			_panel(bilge_a, bilge_b, q, p, Color("#211b2a") if pirate else WOOD)
 			_line(bilge_a, bilge_b, .66, RAIL)
 			_line(p.lerp(bilge_a, .35), q.lerp(bilge_b, .35), .74, OAK)
-			_line(p, q, .72, RAIL)
+			_line(p, q, .72, Color("#e94426") if pirate else RAIL)
 			_line(p + Vector3.UP * 2, q + Vector3.UP * 2, .44, TAR)
 			for j in 3:
 				var stanchion := p.lerp(q, j / 3.0)
@@ -151,7 +152,7 @@ func _pennant(peak: Vector3, width: float, height: float) -> void:
 			b,
 			b - Vector3.UP * height * (1.0 - u * .64),
 			a - Vector3.UP * height * (1.0 - t * .64),
-			FLAG.darkened(.23 * sin(t * PI))
+			(Color("#ff3522") if pirate else FLAG).darkened(.23 * sin(t * PI))
 		)
 
 
@@ -215,6 +216,9 @@ func _canvas(p: Vector2, corners: Array[Vector3], fullness: float) -> Vector3:
 
 func _cloth_color(y: float, strip: int) -> Color:
 	var backlight := sin(PI * pow(y, .84))
+	if pirate:
+		var black := Color("#100f1c").lerp(Color("#3d3a4b"), backlight)
+		return black.darkened(.12 * (strip % 2))
 	var tint := CANVAS.lerp(BRIGHT, backlight)
 	tint = tint.lerp(SHADE, .70 * pow(1.0 - y, 5.0))
 	return tint.darkened(.022 * strip + .044 * (strip % 2))

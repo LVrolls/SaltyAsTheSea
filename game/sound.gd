@@ -6,6 +6,8 @@ var _rng := RandomNumberGenerator.new()
 var _enabled := true
 var _loops: Array[AudioStreamPlayer] = []
 var _cues: Dictionary = {}
+var _speed := 0.0
+var _storm := 0.0
 
 
 func _ready() -> void:
@@ -24,6 +26,21 @@ func _build_samples() -> void:
 	var wind := _blank(6.31)
 	_rush(wind, 0, 6.31, 0.119, 150, 690)
 	_loops.append(_player("Wind", wind, true))
+
+	# Rain on canvas, with brighter individual drops striking the deck.
+	# Bake a continuous bed once, rather than scheduling drops every frame.
+	var rain := _blank(3.8)
+	_rush(rain, 0, 3.8, 0.082, 740, 4600, true)
+	for i in 150:
+		_rush(
+			rain,
+			_rng.randf_range(0, 3.76),
+			_rng.randf_range(0.009, 0.038),
+			_rng.randf_range(0.036, 0.128),
+			_rng.randf_range(400, 1450),
+			3800
+		)
+	_loops.append(_player("Rain", rain, true))
 
 	var click := _blank(0.105)
 	_ring(click, 0, 0.105, 0.19, 408)
@@ -47,6 +64,13 @@ func _build_samples() -> void:
 	_ring(sail, 0.16, 0.24, 0.104, 143)
 	_rush(sail, 0.28, 0.15, 0.12, 190, 1070)
 	_cues["sail"] = _player("sail", sail)
+
+	# A single brass strike, shorter and softer than the double docking bell.
+	var arrive := _blank(0.72)
+	_ring(arrive, 0, 0.72, 0.083, 659.25)
+	_ring(arrive, 0, 0.49, 0.035, 994.1)
+	_ring(arrive, 0, 0.26, 0.017, 1678.3)
+	_cues["arrive"] = _player("arrive", arrive)
 
 	var dock := _blank(1.54)
 	for at in [0.0, 0.32]:
@@ -79,11 +103,40 @@ func set_enabled(value: bool) -> void:
 	if not _enabled:
 		for p in _cues.values():
 			p.stop()
-	for p in _loops:
-		if not _enabled:
+		for p in _loops:
 			p.stop()
-		elif not p.playing:
-			p.play()
+	elif not _loops.is_empty():
+		_mix_passage()
+		for i in 2:
+			if not _loops[i].playing:
+				_loops[i].play()
+
+
+func set_passage(speed: float, storm: float) -> void:
+	speed = clampf(speed, 0.0, 1.0)
+	storm = clampf(storm, 0.0, 1.0)
+	if _speed == speed and _storm == storm:
+		return
+	_speed = speed
+	_storm = storm
+	if _enabled and not _loops.is_empty():
+		_mix_passage()
+
+
+func _mix_passage() -> void:
+	var surf := _loops[0]
+	var wind := _loops[1]
+	var rain := _loops[2]
+	surf.pitch_scale = 1.0 + _speed * 0.52
+	surf.volume_db = -6.0 + _speed * 4.0 + _storm
+	wind.pitch_scale = 1.0 + _speed * 0.33 + _storm * 0.12
+	wind.volume_db = -6.0 + _speed * 3.0 + _storm * 2.0
+	if _storm > 0.001:
+		rain.volume_linear = _storm * 0.55
+		if not rain.playing:
+			rain.play()
+	elif rain.playing:
+		rain.stop()
 
 
 func play(cue: String) -> void:
@@ -125,7 +178,13 @@ func _player(label: String, samples: PackedFloat32Array, loop := false) -> Audio
 
 # Subtract two low-pass filters to shape a soft band of air or paper.
 func _rush(
-	samples: PackedFloat32Array, at: float, seconds: float, gain: float, low_hz: float, high_hz: float
+	samples: PackedFloat32Array,
+	at: float,
+	seconds: float,
+	gain: float,
+	low_hz: float,
+	high_hz: float,
+	steady := false
 ) -> void:
 	var first := roundi(RATE * at)
 	var count := mini(roundi(RATE * seconds), samples.size() - first)
@@ -138,7 +197,7 @@ func _rush(
 		low += slow * (noise - low)
 		high += fast * (noise - high)
 		var t := float(i) / (count - 1)
-		var swell := 4.0 * t * (1.0 - t)
+		var swell := 1.0 if steady else 4.0 * t * (1.0 - t)
 		samples[first + i] += gain * swell * swell * (high - low)
 
 

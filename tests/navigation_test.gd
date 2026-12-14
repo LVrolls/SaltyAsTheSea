@@ -7,6 +7,8 @@ var _failures := 0
 func _initialize() -> void:
 	_trade_lane()
 	_waypoints()
+	_vistas()
+	_legs()
 	_measurements()
 	_hex_crossings()
 	print("navigation: %d failures" % _failures)
@@ -65,6 +67,87 @@ func _waypoints() -> void:
 	_check(nav.distance == 1.25, "empty route does nothing")
 	nav.route.append(Vector2.ZERO)
 	_check(nav.step().type == "port" and nav.port == "白帆港", "manual return")
+
+
+func _vistas() -> void:
+	var nav := Nav.new()
+	nav.begin([Vector2(6, 0)], 21)
+	_check(
+		nav.vista() == {"site": "白帆港", "proximity": 1.0, "bearing": 0.0},
+		"departure vista without hidden position"
+	)
+	nav.step()
+	_check(nav.vista().site == "白帆港" and nav.port == "", "home still in sight after departure")
+	nav.step()
+	_check(nav.vista().site == "拾贝滩", "nearby beach comes into view")
+	for i in range(4):
+		nav.step()
+	_check(nav.vista().site == "灯塔港", "arrival vista")
+
+	# Move only the actual vessel; the estimate is still at the lighthouse.
+	nav._position = Vector2(0, -0.61)
+	nav.course = 0.0
+	_check(
+		(
+			nav.vista().site == "白帆港"
+			and is_equal_approx(nav.vista().proximity, 0.5)
+			and is_equal_approx(nav.vista().bearing, 1.0)
+		),
+		"coast to starboard at half sight range"
+	)
+	nav.course = PI
+	_check(is_equal_approx(nav.vista().bearing, -1.0), "reverse direction puts coast to port")
+	nav._position = Vector2(0, -1.22)
+	_check(nav.vista().site == "白帆港" and nav.vista().proximity == 0.0, "sight boundary")
+	nav._position = Vector2(0, -1.23)
+	_check(nav.vista() == {"site": "", "proximity": 0.0, "bearing": 0.0}, "open water")
+
+
+func _legs() -> void:
+	var nav := Nav.new()
+	var a := Vector2(0.25, 0)
+	var b := Vector2(0.25, 0.25)
+	var c := Vector2(1.5, 0.25)
+	var plan: Array[Vector2] = [Vector2.ZERO, a, a, b, c, c]
+	nav.begin(plan, 77)
+	nav.step()
+	var trace := nav.legs
+	_check(trace.size() == 3, "one animation sample per nonempty leg")
+	if trace.size() == 3:
+		_check(trace[0].estimated == a and trace[0].distance == 0.25, "first turn")
+		_check(trace[1].estimated == b and trace[1].distance == 0.5, "second turn")
+		_check(
+			(
+				trace[2]
+				== {
+					"distance": nav.distance,
+					"estimated": nav.estimated,
+					"course": nav.course,
+					"vista": nav.vista(),
+				}
+			),
+			"last sample matches observable state"
+		)
+		_check(trace[0].vista.proximity > trace[1].vista.proximity, "sample-specific vista")
+		_check(trace[0].course != trace[1].course, "sample-specific bearing")
+	nav.step()
+	_check(nav.legs.size() == 1 and nav.legs[0].distance == 1.75, "cumulative journey distance")
+	_check(trace.size() == 3, "previous animation samples retained by caller")
+	nav.begin(plan, 77)
+	_check(nav.course == 0.0 and nav.legs.is_empty(), "new journey resets course and animation")
+	nav.step(true)
+	_check(nav.estimated == a and nav.route == [b, c, c], "stop skips coincident waypoints")
+	_check(is_equal_approx(nav.course, nav._position.angle()), "course includes drift")
+	var prior := nav._position
+	nav.step(true)
+	_check(nav.estimated == b and nav.distance == 0.5, "next leg on a separate turn")
+	_check(is_equal_approx(nav.course, (nav._position - prior).angle()), "course follows turn")
+	nav.step(true)
+	_check(nav.estimated == Vector2(1.25, 0.25) and nav.distance == 1.5, "one mile maximum")
+	nav.step(true)
+	_check(nav.route.is_empty() and nav.distance == 1.75, "no extra turn for repeated endpoint")
+	nav.step(true)
+	_check(nav.legs.is_empty() and nav.distance == 1.75, "no samples for empty step")
 
 
 func _measurements() -> void:

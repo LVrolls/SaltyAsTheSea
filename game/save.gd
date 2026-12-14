@@ -65,6 +65,8 @@ func write(voyage, nav, chart, preferences: Dictionary) -> bool:
 	# An in-flight route has already been consumed in part by the navigator.
 	if voyage.phase == "sailing":
 		data.chart.route = data.nav.route
+	data.nav.course = nav.course
+	data.voyage.event_key = voyage.event_key
 	if not _valid(data, voyage, nav, chart):
 		return false
 	var payload := var_to_bytes(data)
@@ -110,7 +112,15 @@ func read(voyage, nav, chart) -> Dictionary:
 	if not data is Dictionary or not _valid(data, voyage, nav, chart):
 		return {"error": "存档数据无效。"}
 	_restore(data.voyage, voyage, VOYAGE)
+	# Older builds stored only the localized event title.
+	voyage.event_key = data.voyage.get("event_key", "port" if voyage.phase == "port" else "calm")
+	if not data.voyage.has("event_key"):
+		for key in voyage.EVENTS:
+			if voyage.EVENTS[key][0] == voyage.event_title:
+				voyage.event_key = key
 	_restore(data.nav, nav, NAV)
+	nav.course = data.nav.get("course", 0.0)
+	nav.legs.clear()
 	_restore(data.chart, chart, CHART)
 	if voyage.phase == "sailing":
 		chart.route.assign(nav.route)
@@ -160,6 +170,10 @@ static func _valid(data: Dictionary, voyage, nav, chart) -> bool:
 	var v: Dictionary = data.voyage
 	var n: Dictionary = data.nav
 	var c: Dictionary = data.chart
+	if v.has("event_key") and (not v.event_key is String or not voyage.EVENTS.has(v.event_key)):
+		return false
+	if n.has("course") and (not n.course is float or not is_finite(n.course)):
+		return false
 	if not _shape(v, voyage, VOYAGE) or not _shape(n, nav, NAV) or not _shape(c, chart, CHART):
 		return false
 	if not _valid_voyage(v, voyage) or not _valid_chart(n, c):

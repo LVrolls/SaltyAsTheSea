@@ -5,7 +5,7 @@ extends RefCounted
 const _H := 0.866025403784  # sqrt(3) / 2, separation of horizontal rows
 const _AXES := [Vector2.RIGHT, Vector2(0.5, _H), Vector2(-0.5, _H)]
 const _DOCK_RADIUS := 0.72
-const _SIGHT_RADIUS := 1.22
+const _SIGHT_RADIUS := Vector2(1.22, 0).x  # Match Vector2 precision at the visibility limit.
 const _LAND := [
 	{"name": "白帆港", "at": Vector2.ZERO, "type": "port"},
 	{"name": "灯塔港", "at": Vector2(6, 0), "type": "port"},
@@ -20,6 +20,8 @@ const _PRIORITY := ["calm", "fish", "ruin", "pirate", "beast", "storm"]
 var estimated := Vector2.ZERO
 var route: Array[Vector2] = []
 var distance := 0.0
+var course := 0.0
+var legs: Array[Dictionary] = []
 var port := ""
 var weather_clear := true
 var sightings: Array[Dictionary] = []
@@ -35,7 +37,10 @@ var _rng := RandomNumberGenerator.new()
 func begin(points: Array[Vector2], seed_value: int) -> void:
 	route = points.duplicate()
 	estimated = Vector2.ZERO
+	_skip_reached()
 	distance = 0.0
+	course = 0.0
+	legs = []
 	port = ""
 	weather_clear = true
 	sightings.clear()
@@ -47,8 +52,40 @@ func begin(points: Array[Vector2], seed_value: int) -> void:
 	_rng.seed = seed_value
 
 
-func step() -> Dictionary:
+## Only the nearest coast in visual range is visible from the deck. A positive
+## bearing means starboard in the chart's east-right, south-down coordinates.
+func vista() -> Dictionary:
+	var site_name := ""
+	var nearest := _SIGHT_RADIUS
+	var bearing := 0.0
+	for site in _LAND:
+		var relative: Vector2 = site.at - _position
+		var separation := relative.length()
+		if separation > nearest:
+			continue
+		nearest = separation
+		site_name = site.name
+		bearing = clampf(Vector2.from_angle(course).cross(relative.normalized()), -1.0, 1.0)
+	return {"site": site_name, "proximity": 1.0 - nearest / _SIGHT_RADIUS, "bearing": bearing}
+
+
+func sea_area() -> String:
+	if _cell.y < -1:
+		return "北部海域"
+	if _cell.y > 1:
+		return "南部海域"
+	return "远海"
+
+
+func _skip_reached() -> void:
+	while not route.is_empty() and estimated.distance_to(route[0]) <= 0.00001:
+		route.pop_front()
+
+
+func step(stop_at_waypoint := false) -> Dictionary:
 	# Hold this turn's set and drift while following as many short legs as fit.
+	legs = []
+	_skip_reached()
 	var flow: Vector2 = _region(_cell).flow
 	var remaining := 1.0
 	var event := {"type": "calm", "name": ""}
@@ -56,15 +93,22 @@ func step() -> Dictionary:
 		var leg := route[0] - estimated
 		var travel := minf(leg.length(), remaining)
 		var offset := leg.limit_length(remaining)
-		_cross(offset + flow * travel, event)
-		if leg.length() <= remaining + 0.00001:
+		var displacement := offset + flow * travel
+		course = displacement.angle()
+		_cross(displacement, event)
+		var reached := leg.length() <= remaining + 0.00001
+		if reached:
 			estimated = route.pop_front()
+			_skip_reached()
 		else:
 			estimated += offset
 		remaining -= travel
 		distance += travel
+		legs.append({"distance": distance, "estimated": estimated, "course": course, "vista": vista()})
 		if _position.length() > _DOCK_RADIUS:
 			_departed = true
+		if reached and stop_at_waypoint:
+			break
 
 	if remaining == 1.0:
 		return event
@@ -104,6 +148,7 @@ func survey(advanced: bool) -> String:
 		estimated.x = snappedf(_position.x, precision)
 	if weather_clear:
 		estimated.y = snappedf(_position.y, precision)
+	_skip_reached()
 	_lookout()
 	var axes := "经纬度" if weather_clear and shore else ("经度" if shore else "纬度")
 	return "已校正%s，船标将驶向原定航点。" % axes

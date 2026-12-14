@@ -1,6 +1,6 @@
 extends Node3D
 ## The ship's stern cabin. The mouldings, rails, table, books and mullions
-## are geometry. Only the sky and islands beyond the water use a backdrop.
+## are geometry. Only the sky beyond the water uses a backdrop.
 const WOOD = preload("res://art/walnut.png")
 const SKY = preload("res://art/sunset.png")
 var _finishes: Dictionary = {}
@@ -9,6 +9,7 @@ var _seeded := RandomNumberGenerator.new()
 var _horizon: MeshInstance3D
 var _brig := preload("res://game/brig.gd").new()
 var _time := 0.0
+var _travel := 0.0
 
 
 func _ready() -> void:
@@ -102,22 +103,28 @@ func _exterior() -> void:
 			background.add_vertex(Vector3(sin(theta), y, -cos(theta)) * 134000.)
 	_horizon = MeshInstance3D.new()
 	_horizon.mesh = background.commit()
-	var sky := StandardMaterial3D.new()
-	sky.albedo_texture = SKY
-	sky.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sky.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var sky := ShaderMaterial.new()
+	sky.shader = preload("res://game/horizon.gdshader")
+	sky.set_shader_parameter("painted_sky", SKY)
+	var noise := FastNoiseLite.new()
+	noise.seed = 971
+	noise.frequency = .018
+	noise.fractal_octaves = 6
+	var wisps := noise.get_seamless_image(512, 512)
+	wisps.generate_mipmaps()
+	sky.set_shader_parameter("clouds", ImageTexture.create_from_image(wisps))
 	_horizon.material_override = sky
 	_horizon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_horizon.position = Vector3(0, 590, 820)
 	add_child(_horizon)
-	_brig.position = Vector3(25400, -2850, -81000)
+	_brig.position = Vector3(45000, -2850, -97000)
 	add_child(_brig)
 
 
 func _process(delta: float) -> void:
 	_time += delta
 	# Slow passage across the stern, with heave and roll on the swell.
-	_brig.position.x = 86400.0 - fposmod(61000.0 + _time * 507., 172800.0)
+	_brig.position.x = 96000.0 - fposmod(51000.0 + _time * 482. + _travel * 11950., 192000.0)
 	_brig.position.y = -2850. + sin(_time * 1.3) * 125.
 	_brig.rotation.z = sin(_time * .97) * .023
 	_brig.rotation.x = sin(_time * .7) * .062
@@ -320,3 +327,14 @@ func _accessories() -> void:
 				_lathe(
 					Vector3(x + a * (196 - 4 * i), y, z), r, 1.8, "a16e3a" if r == 10 else "d8ad78", axis
 				)
+
+
+func set_horizon(travel: float, azimuth: float, daylight: float, storm: float, merchant: float) -> void:
+	_travel = travel
+	var sky: ShaderMaterial = _horizon.material_override
+	sky.set_shader_parameter("drift", travel * .136)
+	sky.set_shader_parameter("azimuth", azimuth)
+	sky.set_shader_parameter("daylight", daylight)
+	sky.set_shader_parameter("storm", storm)
+	_brig.visible = merchant > .005
+	_brig.scale = Vector3.ONE * maxf(.005, merchant)

@@ -15,6 +15,20 @@ var chart := Chart.new()
 var desk := Desk.new()
 var hud := Hud.new()
 var hand := Hand.new()
+var travelling := false
+var cruising := false
+var travel_progress := 0.
+var travel_miles := 0.
+var travel_heading := 0.
+var travel_target := 0.
+var _frames: Array[Dictionary] = []
+var _duration := 0.
+var _segment_elapsed := 0.
+var _lead := 0.
+var _clock := 0.
+var _continuation := false
+var _continue := false
+var _to_next := 0.
 var hidden_ui := false
 var _right_down := false
 var _press := Vector2.ZERO
@@ -69,6 +83,7 @@ func _ready() -> void:
 		chart.marker = nav.estimated
 		chart.route = nav.route
 	desk.place(chart.pixel(chart.marker), false)
+	_resting_view()
 	_refresh(false)
 
 
@@ -88,7 +103,12 @@ func _refresh(persist := true) -> void:
 			and modal == ""
 		)
 	)
-	if persist and not _protect_save:
+	if persist:
+		_checkpoint()
+
+
+func _checkpoint() -> void:
+	if not _protect_save:
 		var ok := save.write(
 			v, nav, chart, {"crew": crew, "sound": audio_on, "sponsor": sponsor, "message": message}
 		)
@@ -144,6 +164,9 @@ func on_sheet(p: Vector2) -> bool:
 
 
 func _input(event: InputEvent) -> void:
+	if travelling:
+		_travel_input(event)
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
 			if modal != "" or not chart.draft.is_empty():
@@ -165,6 +188,8 @@ func _input(event: InputEvent) -> void:
 			)
 		elif hidden_ui or desk.inspecting:
 			return
+		elif event.keycode == KEY_F and v.phase == "sailing" and nav.port == "":
+			act("cruise")
 		elif event.keycode == KEY_SPACE:
 			match v.phase:
 				"port":
@@ -424,6 +449,15 @@ func _set_tool(i: int) -> void:
 
 
 func act(id: String) -> void:
+	if travelling:
+		if id == "skip":
+			_lead = 0.
+			_tick(_duration)
+		elif id == "stop":
+			cruising = false
+			_continue = false
+			hud.queue_redraw()
+		return
 	var previous := v.phase
 	match id:
 		"view":
@@ -468,16 +502,12 @@ func act(id: String) -> void:
 			if desk.focused:
 				set_view(false)
 			sound.play("sail")
-		"step":
-			if not v.can_move() or nav.route.is_empty():
+			_resting_view()
+		"step", "cruise":
+			if id == "cruise" and nav.port != "":
 				return
-			v.advance(nav.step())
-			if nav.route.is_empty() and nav.port.is_empty():
-				tool = 0
-			_observe()
-			_undo.clear()
-			message = v.note
-			sound.play("sail")
+			_depart(id == "cruise")
+			return
 		"dock":
 			if nav.port != "" and v.dock():
 				sound.play("dock")
@@ -496,6 +526,7 @@ func act(id: String) -> void:
 			chart.marker = Vector2.ZERO
 			desk.place(chart.pixel(Vector2.ZERO), false)
 			desk.face(Vector2.RIGHT)
+			_resting_view()
 			_undo.clear()
 			sponsor = false
 			tool = 0
@@ -518,3 +549,164 @@ func act(id: String) -> void:
 		if v.phase == "lost":
 			sound.play("lost")
 	_refresh()
+
+
+func location_label() -> String:
+	var shore: String = nav.vista().site
+	if v.phase == "port":
+		return "白帆港"
+	if nav.port != "":
+		return nav.port
+	if shore != "":
+		return shore + "外" if shore == "白帆港" else shore
+	return nav.sea_area()
+
+
+func _view() -> Dictionary:
+	return desk.scenery.profile(nav.vista(), nav.sea_area(), v.event_key)
+
+
+func _resting_view() -> void:
+	var scene := _view()
+	desk.scenery.blend(scene, scene, 1., nav.distance, nav.course, 0.)
+	sound.set_passage(0., desk.scenery.storm)
+
+
+func _travel_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_SPACE:
+				act("skip")
+			KEY_ESCAPE:
+				act("stop")
+			KEY_H:
+				hidden_ui = not hidden_ui
+				hud.queue_redraw()
+	elif not hidden_ui and event is InputEventMouseMotion:
+		hud.point(event.position)
+	elif (
+		not hidden_ui
+		and event is InputEventMouseButton
+		and event.pressed
+		and event.button_index == MOUSE_BUTTON_LEFT
+	):
+		act(hud.hit(event.position))
+
+
+func _depart(continuous: bool, ongoing := false) -> void:
+	if (not ongoing and not v.can_move()) or nav.route.is_empty() or not chart.draft.is_empty():
+		return
+	_right_down = false
+	hidden_ui = false
+	_lead = 0.
+	if not ongoing:
+		_clock = 0.
+		if desk.focused or desk.leaning():
+			desk.set_focus(false)
+			_lead = .57
+		hud.clear_hover()
+	var prior_view := _view()
+	var start := nav.distance
+	var count := nav.route.size()
+	var previously_seen := nav.sightings.map(func(s): return s.name)
+	_frames = [{"distance": start, "course": nav.course, "estimated": nav.estimated, "view": prior_view}]
+	var encounter := nav.step(continuous)
+	if nav.legs.is_empty():
+		message = "已在航点附近，请点选新的航点。"
+		_refresh()
+		return
+	# Resolve only one card turn at a time. Save now, so exiting mid-animation
+	# can neither reroll an encounter nor charge this leg twice on restore.
+	v.advance(encounter, ongoing)
+	travelling = true
+	cruising = continuous
+	_continuation = ongoing
+	_continue = (
+		continuous
+		and v.phase == "sailing"
+		and v.food > 1
+		and encounter.type == "calm"
+		and not nav.sightings.any(func(s): return s.name not in previously_seen)
+		and nav.port == ""
+		and count == nav.route.size()
+	)
+	for i in nav.legs.size():
+		var frame: Dictionary = nav.legs[i].duplicate()
+		var key: String = encounter.type if i == nav.legs.size() - 1 else "calm"
+		frame.view = desk.scenery.profile(frame.vista, nav.sea_area(), key)
+		_frames.append(frame)
+	_segment_elapsed = 0.
+	_duration = lerpf(1.1, 1.85 if continuous else 2.75, clampf(nav.distance - start, 0., 1.))
+	if not _continue:
+		_duration += .25
+	travel_progress = 0.
+	travel_miles = start
+	_to_next = nav.estimated.distance_to(nav.route[0]) if count == nav.route.size() else 0.
+	travel_target = _frames[0].estimated.distance_to(_frames[1].estimated) + _to_next
+	travel_heading = (_frames[1].estimated - _frames[0].estimated).angle()
+	chart.marker = nav.estimated
+	chart.record(nav.sightings)
+	chart.wake.append(nav.estimated)
+	_undo.clear()
+	if nav.route.is_empty() and nav.port.is_empty():
+		tool = 0
+	if v.phase == "lost":
+		tool = 2
+	message = v.note
+	hand.update_cards(false)
+	hud.queue_redraw()
+	_checkpoint()
+	if not ongoing:
+		sound.play("sail")
+
+
+func _process(delta: float) -> void:
+	if not travelling:
+		return
+	if _lead > 0.:
+		_lead -= delta
+		return
+	_tick(minf(delta, .125))
+
+
+func _tick(dt: float) -> void:
+	_clock += dt
+	_segment_elapsed += dt
+	var t := clampf(_segment_elapsed / _duration, 0., 1.)
+	# A continuous run carries momentum across quiet turns. Individual legs
+	# ease in and out, including the boat counter, scenery and the wake.
+	var into := 1. if _continuation else smoothstep(0., .28, t)
+	var out := 1. if _continue else 1. - smoothstep(.69, 1., t)
+	var speed := into * out
+	travel_progress = cubic_interpolate(0., 1., -1. if _continuation else 1., 2. if _continue else 0., t)
+	travel_miles = lerpf(_frames[0].distance, nav.distance, travel_progress)
+	var i := 1
+	while i < _frames.size() - 1 and travel_miles > _frames[i].distance:
+		i += 1
+	var a: Dictionary = _frames[i - 1]
+	var b: Dictionary = _frames[i]
+	var f := clampf(inverse_lerp(a.distance, b.distance, travel_miles), 0., 1.)
+	var heading := lerp_angle(a.course, b.course, smoothstep(0., .48, f))
+	travel_heading = (b.estimated - a.estimated).angle()
+	travel_target = maxf(0., b.distance - travel_miles)
+	travel_target += _to_next
+	desk.face(b.estimated - a.estimated)
+	desk.place(chart.pixel(a.estimated.lerp(b.estimated, f)), false)
+	desk.scenery.blend(a.view, b.view, f, travel_miles, heading, speed)
+	var bank := sin(angle_difference(a.course, b.course)) * sin(PI * f)
+	desk.sailing_pose(speed, _clock, bank)
+	sound.set_passage(speed, desk.scenery.storm)
+	hud.queue_redraw()
+	if t < 1.:
+		return
+	if _continue:
+		_depart(true, true)
+		return
+	travelling = false
+	cruising = false
+	hud.clear_hover()
+	hidden_ui = false
+	desk.sailing_pose(0., 0., 0.)
+	_resting_view()
+	_refresh(false)
+	sound.play("lost" if v.phase == "lost" else "arrive")

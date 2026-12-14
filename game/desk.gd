@@ -14,6 +14,7 @@ const DEPTH := 662.0
 const EYE := Vector3(0, 590, 820)
 const LEAN := Vector3(212, 1080, 410)
 const PLANE := Plane(Vector3.UP, ORIGIN.y)
+var scenery := preload("res://game/scenery.gd").new()
 var boat: Node3D
 var viewport: SubViewport
 var camera := Camera3D.new()
@@ -68,7 +69,10 @@ func build(ink: Node2D) -> void:
 
 	var cabin := Cabin.new()
 	add_child(cabin)
-	add_child(Sea.new())
+	var ocean := Sea.new()
+	add_child(ocean)
+	add_child(scenery)
+	scenery.setup(ocean, cabin, sun, env.environment)
 	add_child(_materials)
 	add_child(_stationery)
 	viewport = SubViewport.new()
@@ -222,3 +226,24 @@ func place(at: Vector2, animated := true) -> void:
 		_motion.tween_property(boat, "position", goal, 0.46)
 	else:
 		boat.position = goal
+
+
+func leaning() -> bool:
+	return _lean > .01
+
+
+func sailing_pose(strength: float, elapsed: float, turn: float) -> void:
+	if _transition and _transition.is_running():
+		_transition.kill()
+	_look = Vector2.ZERO
+	inspecting = false
+	focused = false
+	_lean = 0.
+	var lift := strength
+	camera.position = EYE + Vector3(16 * sin(elapsed * 2.0), 42 + 8 * sin(elapsed * 4.1), -260) * lift
+	camera.rotation_degrees = Vector3(
+		-22. + (11.5 + .34 * sin(elapsed * 3.1)) * lift,
+		turn * 3.0 * lift,
+		(.65 * sin(elapsed * 2.8) + turn * .6) * lift
+	)
+	camera.fov = 65. - 11. * lift
