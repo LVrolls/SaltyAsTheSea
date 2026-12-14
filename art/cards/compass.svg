@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="134" viewBox="0 0 280 134" stroke-linejoin="round" stroke-linecap="round">
+  <!-- A rhumb line on the chart -->
+  <path fill="#dfaa56" d="M29 72l111-14 113 14-113 7zM56 33l85 23 82 55-84-28zM56 111l85-58 82-20-81 50z"/>
+  <path fill="#122f3c" d="M39 51l9-3 3-10 3 10 9 3-9 4-3 9-3-10zm177 32 9-4 4-13 4 13 9 4-9 3-4 13-4-13zM85 15l5-2 2-6 2 6 5 2-5 2-2 7-2-7zm111 98 5-2 2-6 2 6 5 2-5 2-2 7-2-7z"/>
+  <g stroke="#122f3c" stroke-width="2.2" fill="none">
+    <path d="M36 80h35l9-4h21m87-13h17l5-4h27M72 37l14 8m-22-12 3 2m132 61 13 8m4 3 3 2m-27-68q14-14 20-11t14-6m4-4 4-4M45 117q8-11 18-9t23-16"/>
+    <circle cx="68" cy="86" r="2" fill="#ce5534"/>
+    <circle cx="204" cy="51" r="2" fill="#ce5534"/>
+    <circle cx="210" cy="30" r="5" fill="#ce5534"/>
+    <circle cx="62" cy="108" r="5" fill="#ce5534"/>
+    <!-- Brass case -->
+    <g transform="rotate(24 140 70)">
+      <circle cx="140" cy="11" r="9" fill="#dfaa56" stroke-width="3"/>
+      <circle cx="140" cy="11" r="4.3" fill="#fff2d1"/>
+      <path d="M133 16h14v10h-14z" fill="#dfaa56"/>
+      <path d="M134 20h12"/>
+    </g>
+    <circle cx="140" cy="74" r="52" stroke-width="3" fill="#ce5534"/>
+    <path d="M103 108v3m6 0v5m6-1v5m7-3v6m8-5v6m8-5v6m8-6v6m8-8v6m7-9v7m7-11v6m6-11v6m5-11v6"/>
+    <circle cx="140" cy="69" r="52" fill="#dfaa56" stroke-width="3"/>
+    <path stroke="#fff2d1" stroke-width="3" d="M94 81a48 48 0 0 1 66-55m7 4 3 2"/>
+    <circle cx="140" cy="69" r="43" fill="#fff2d1" stroke-width="3"/>
+    <path stroke-width="3" d="M140 26v5m0 76v5M97 69h6m74 0h6M110 39l4 4m52 52 4 4m-60 0 4-4m52-52 4-4"/>
+    <path stroke-width="1.5" d="M132 28l1 3m-9 0 2 4m-9 0 2 3m-13 8 3 2m-7 5 4 2m-6 6 3 1m-3 15 3-1m-1 9 4-2m0 9 3-2m8 13 2-3m5 7 2-4m6 6 1-3m15 3-1-3m9 1-2-4m9 0-2-3m13-8-3-2m7-5-4-2m6-6-3-1m3-15-3 1m1-9-4 2m0-9-3 2m-8-13-2 3m-5-7-2 4m-6-7-1 3"/>
+    <!-- Wind rose and magnetic needle -->
+    <circle cx="140" cy="69" r="28" stroke="#dfaa56" stroke-width="1.8"/>
+    <path d="M140 35l6 26 29 8-29 8-6 26-7-26-28-8 28-8z" fill="#dfaa56"/>
+    <path d="M140 35v34l-7-8zm35 34h-35l6-8zm-35 34V69l6 8zm-35-34h35l-7 8zm14-21 13 7-4 5zm42 42-13-7 4-5z" stroke="none" fill="#122f3c"/>
+    <path d="M111 98l22-37 14 15z" fill="#317b7a"/>
+    <path d="M169 40l-22 36-14-15z" fill="#ce5534"/>
+    <path d="M111 98l22-37 7 8z" fill="#122f3c" stroke="none"/>
+    <path d="M163 46l-23 23-4-7z" fill="#fff2d1" stroke="none"/>
+    <circle cx="140" cy="69" r="7.5" fill="#dfaa56" stroke-width="3"/>
+    <circle cx="140" cy="69" r="2" fill="#122f3c"/>
+  </g>
+</svg>

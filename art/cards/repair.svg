@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="134" viewBox="0 0 280 134" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="127" cy="63" r="44" fill="#dfaa56"/>
+  <path fill="#fff2d1" d="M63 44h64l-13-4q-10-9-18-3-8-5-14 3zm52 23h81l-24-5q-4-7-14-4-6-9-24 4z"/>
+  <path fill="#122f3c" d="M59 27l8-3 3-10 3 10 8 3-8 3-3 10-3-10zM32 80l8-3 4-13 4 13 8 3-8 3-4 13-4-13zm183 23 7-3 3-9 3 9 7 3-7 3-3 9-3-9z"/>
+  <path d="M72 67H38m23-5H50m165 25h31m-15-6h21M185 17l2-9m9 18 7-10m2 18 11-4m-102-9-3-9m-5 14-7-10" stroke="#dfaa56" stroke-width="2.5"/>
+  <g stroke="#122f3c" stroke-width="2.8">
+    <!-- Two replacement planks -->
+    <path d="M63 74l147 13 1 20L62 93z" fill="#122f3c"/>
+    <path d="M64 68l147 14v18L61 86z" fill="#ce5534"/>
+    <path d="M67 71l26 2m-9 6 33 2m-22-6 13 1m64 7 31 3m-14 6 13 1" stroke="#fff2d1" stroke-width="2"/>
+    <path d="M66 78l14 1m16 4 19 2m69 2 15 2m-9 6 13 1" stroke-width="1.8"/>
+    <g transform="rotate(-11 140 96)">
+      <path d="M71 89h126l10 17-4 9H76l-8-8z" fill="#122f3c"/>
+      <path d="M66 84h131l7 23H68l3-10z" fill="#dfaa56"/>
+      <path d="M74 88h33m15 0h39m-2 14h35m-62 0h14" stroke="#fff2d1" stroke-width="2.2"/>
+      <path fill="none" stroke-width="1.7" d="M69 92h30m-28 5h9m-6 4h36m3-6q15-3 22-3t11 3 13 0 24-5h9m-78 10h21q4 0 8-1t11 0m-7-7q3-4 9 0-4 3-9 0zm27 6h23"/>
+      <circle cx="187" cy="98" r="3" fill="#317b7a"/>
+      <path d="M184 93l-3-26h8l-2 26z" fill="#fff2d1"/>
+      <ellipse cx="185" cy="67" rx="10" ry="3.8" fill="#317b7a"/>
+    </g>
+    <!-- Mallet, with leather binding around its handle -->
+    <g transform="translate(-20 1) rotate(29 146 43)">
+      <path d="M138 48l16-1q-3 47 1 77-4 6-18 1 5-52 1-77z" stroke-width="3.5" fill="#ce5534"/>
+      <path d="M142 59q4 16 0 37" stroke="#fff2d1" stroke-width="2" fill="none"/>
+      <path d="M150 58l-1 25m-1 3v5m6 10-14-6m14 12-14-6m14 12-14-6m14 13-15-7m11 11-11-5" fill="none" stroke-width="2"/>
+      <path d="M107 23h77l4 5v27l-5 6h-76l-5-6V28z" stroke-width="3.5" fill="#dfaa56"/>
+      <path d="M105 28h77M105 56h73" stroke="#fff2d1" stroke-width="2"/>
+      <path d="M110 24h13v36h-13zm58 0h13v36h-13z" fill="#317b7a"/>
+      <path d="M114 28v19m58-19v19" stroke="#fff2d1" stroke-width="2.3"/>
+      <path d="M124 33h23m10 0h9m-43 10h13q9-7 17-2t15 1m-44 6h18q5-4 10 0t14 1m-43 5h19m11 1h15" stroke-width="1.8" fill="none"/>
+      <circle cx="116" cy="51" r="1.5" fill="#122f3c"/>
+      <circle cx="174" cy="51" r="1.5" fill="#122f3c"/>
+    </g>
+    <!-- The arc of a swing -->
+    <path fill="none" d="M164 10q25 15 21 40m-2-31q10 10 9 24m-3 16 14-3m-13 12 10 4m9-17 14-6M67 111h15m32 12h28m38-6h17m23-2h20" stroke-width="2.2"/>
+    <path d="M215 68l11-12 4 4zm-17-1 8-10 3 4z" fill="#ce5534" stroke-width="1.8"/>
+  </g>
+</svg>

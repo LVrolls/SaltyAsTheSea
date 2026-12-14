@@ -1,0 +1,9 @@
+.godot/
+/deliverables/*
+!/deliverables/.gdignore
+*.tmp
+*.log
+*.pck
+*.exe
+*.zip
+.DS_Store

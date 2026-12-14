@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="134" viewBox="0 0 280 134" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Last light before anchoring -->
+  <circle cx="145" cy="65" r="43" fill="#dfaa56"/>
+  <path fill="#fff2d1" d="M79 59h53l-11-3q-10-10-23-2zm57 19h74l-8-3q-4-7-15-6-15-11-26 4z"/>
+  <path fill="#122f3c" d="M56 40l8-3 3-10 3 10 8 3-8 3-3 10-3-10zm134 27 6-2 2-8 3 8 5 2-5 2-3 9-2-9zM199 31q11-8 18-4 3-8 17-9-13 4-16 14-9-5-19-1m21 11q9-5 14-2 4-6 13-5-10 3-12 10-8-4-15-3"/>
+  <path stroke="#dfaa56" stroke-width="2.5" d="M90 38l-7-7m17 1-6-10m14 5-3-8m13 3-2-10m63 12 6-7m-1 14 8-5M64 78H37m18-5H31m185 10h21m-11-5h21"/>
+  <g stroke="#122f3c" stroke-width="3.1" fill="none">
+    <!-- Shoreline and cable beneath the iron -->
+    <path d="M26 101q14-2 24-10 6 9 27 5l32 8 66-6 12 3q18 2 36-7l-7 7 35 4-50 6-23 7-47-4-66 2 13-7z" stroke-width="2.4" fill="#317b7a"/>
+    <path d="M39 101l11-7q10 7 25 5l6 5-25-4 3 4zm134 4q27 2 44-6l-7 5-18 5z" fill="#fff2d1" stroke="none"/>
+    <path d="M37 108h21m6 15h28m-12-10 10-1m109 5h29m11-6h10m-31-1-23 2m-90 13h7" stroke-width="2"/>
+    <path d="M166 20q35 43-32 48-64 7-22 37 45 28 84-17" stroke-width="10"/>
+    <path d="M166 20q35 43-32 48-64 7-22 37 45 28 84-17" stroke-width="5" stroke="#ce5534"/>
+    <g transform="rotate(19 140 67)">
+      <path d="M133 29l-3 67q-20-3-27-19l10-1-26-23-4 37 9-7q11 21 38 30l10 10 10-10q27-9 38-30l9 7-4-37-26 23 10 1q-7 16-27 19l-3-67z" fill="#317b7a" stroke-width="3.7"/>
+      <path d="M139 29v86l-8-10q-23-4-36-27l-9-12-1 20 8-5q10 22 39 32l8 8 9-9q27-10 39-31l7 5-4-28-8 22q-10 21-35 24l-4-75z" fill="#122f3c" stroke="none"/>
+      <path d="M89 60l19 14-9 1q7 20 31 25l-1 3q-24-5-34-27zm47-28 3 1-1 70-5-4zm39 43 15-16-8 15q-6 21-28 25 20-8 25-24z" fill="#fff2d1" stroke="none"/>
+      <circle cx="140" cy="19" r="12" fill="#317b7a"/>
+      <circle cx="140" cy="19" r="5.5" fill="#fff2d1" stroke-width="2.5"/>
+      <path d="M105 38h70l-3 12h-64z" fill="#ce5534"/>
+      <path d="M107 40h65m-60 2h7m43 0h5" stroke="#fff2d1" stroke-width="1.6"/>
+      <path d="M117 39l1 10m43-10-1 10m-26-10v10m13-10v10" stroke-width="2.3"/>
+    </g>
+    <!-- Cable crossing over the shank -->
+    <path d="M163 16c16 13-5 31-41 26S64 52 84 65s72-12 74 12c2 19-45 15-39 29 6 15 43 7 60 0" stroke-width="10"/>
+    <path d="M163 16c16 13-5 31-41 26S64 52 84 65s72-12 74 12c2 19-45 15-39 29 6 15 43 7 60 0" stroke-width="5.3" stroke="#dfaa56"/>
+    <path d="M164 25l6-4m-9 11 7-1m-13 5 6 3m-16 0 4 5m-14-4 4 6m-16-7 4 6m-16-7 3 6m-17-5 3 6m-16-3 4 5m-12 6 6 2m-3 10 5-3m6 9 1-6m12 5-2-6m15 5-3-6m15 4-4-6m16 6-3-7m13 9 3-6m1 13 6-1m-11 10 7 1m-18 1 6 4m-18-2 6 6m-17 2 6 3m-4 11 5-4m3 10 2-6m11 6-1-6m13 5-3-6m14 3-3-6m14 3-4-6" stroke-width="1.75"/>
+  </g>
+</svg>

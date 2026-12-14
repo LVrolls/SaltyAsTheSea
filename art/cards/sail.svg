@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="134" viewBox="0 0 280 134" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Sun, cloud bands and terns -->
+  <circle cx="110" cy="62" r="43" fill="#dfaa56"/>
+  <path fill="#fff2d1" d="M43 57h66l-12-3q-6-12-17-6-8-8-14 3zm126 8h66l-18-3q-9-12-15-5z"/>
+  <path fill="#122f3c" d="M187 33q10-3 15 2 3-9 17-10-12 4-16 16-7-7-16-8m32 12q7-2 11 1 4-6 12-5-9 2-11 10-6-5-12-6M49 38l7-4 3-10 3 10 7 3-7 3-3 10-3-9z"/>
+  <path stroke="#dfaa56" stroke-width="2.5" d="M71 29l-7-7m17 1-4-7m13 2-2-6m-29 55H38m35-4H54m161 10h25"/>
+  <g stroke="#122f3c">
+    <!-- Stays, flag and masts -->
+    <path fill="none" stroke-width="1.8" d="M70 85l58-65 45 64m-70 0 25-64 73 60m-53 5 22-43 45 36"/>
+    <path stroke-width="3.5" d="M128 9v84m42-57v51m23-3 32-15"/>
+    <path fill="#ce5534" stroke-width="2.2" d="M129 10c12-7 21 8 39 1l-12 7 6 4c-14 3-24-9-33-3zM171 36l19 5-19 3z"/>
+    <!-- Jib and square sails -->
+    <path fill="#317b7a" stroke-width="2.5" d="M77 78q25-18 36-38-9 22-9 40-10-7-27-2z"/>
+    <path fill="#fff2d1" stroke-width="3" d="M104 26l48-3q-12 11-1 25-25-6-50 4 11-14 3-26zM99 55q28-8 58-6-16 17-4 33-26-13-60 2 18-19 6-29zM161 48l30-3q-14 15-4 30-16-4-31 4 10-16 5-31zM189 56l19 17-16 3q3-8-3-20z"/>
+    <path fill="#ce5534" stroke="none" d="M103 56l13-3q-2 12-10 25l-9 4q14-16 6-26zm61-7 8-1q-1 17-7 26l-6 3q9-16 5-28z"/>
+    <g stroke-width="1.5" fill="none">
+      <path d="M108 28q6 10-2 20m5-19q6 8 0 16m4-15 1 7m12-9q7 8 1 14m19-16q-11 10-2 19m-4-12-2 7M106 55q8 8-2 20m11-19q4 10-4 18m19-20q0 10-5 17m27-19q-12 15-4 26m-2-24q-9 10-3 20m-5-10-1 7m28-21q4 9-3 20m22-22q-10 12-2 23m-88-2 9-11-2 14"/>
+      <path stroke-width="3" d="M100 26l55-3M95 56q28-9 65-7m-2-1 35-3"/>
+    </g>
+    <!-- Timber hull -->
+    <path fill="#ce5534" stroke-width="3" d="M69 79l31 2 8 6q51 2 104-12-10 16-27 26l-91 12q-18-11-25-34z"/>
+    <path fill="#122f3c" d="M76 91q58 12 127-5l-19 18-78 10-17-6z"/>
+    <path fill="none" stroke="#dfaa56" stroke-width="2.7" d="M76 85l22 2 4 5q49 4 100-10m-94 16 3 .1m9 0h3m9-.3h3m9-1 3-.1m9-1 3-.4m9-1 3-.6m9-1.5 3-.7"/>
+    <!-- Breakers -->
+    <path fill="#317b7a" stroke-width="2.5" d="M31 108q23 1 35-12-1 9-8 12 16 4 30-6t28 1q-8-2-11 3 22 9 42-2c28-16 42 2 60-10q5-4 14-9l-6 13q15 1 23-6-6 10-22 15l34 1-44 6q-26 8-55 4l-13 7q-29-9-47-6l-41-1 11-6z"/>
+    <path fill="#fff2d1" stroke="none" d="M48 109l13-7-5 8q18 4 34-6 11-8 19-3-9-1-15 9l-1-4q-6 8-20 7zm61 1q21 5 42-6 11-6 33-4l-24 5q-25 15-51 5m66-5q25 0 40-14l-3 9 13-1q-10 8-21 6l5-5z"/>
+    <path fill="none" stroke-width="2" d="M40 114h10m27 9h29m72 0h24m18-6h13m-8-13 22-3m-198-1q-8-2-11-9 8 0 11 9zm8-7q-7-8-2-14 6 7 2 14zm170-6q2-10 11-9-2 7-11 9zM74 116q16-2 23-7m12 7q20 8 50-5m8-2 8-1m7 6 26-5"/>
+  </g>
+</svg>

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="134" viewBox="0 0 280 134" stroke-linejoin="round" stroke-linecap="round">
+  <!-- A glint in the swell -->
+  <circle cx="154" cy="61" r="43" fill="#dfaa56"/>
+  <path fill="#fff2d1" d="M161 39h63l-12-3q-4-6-12-3-13-9-21 2zM57 62h47l-9-3q-13-8-18 0z"/>
+  <path fill="#122f3c" d="M48 36l10-3 3-12 3 12 10 3-10 4-3 12-3-12zm132-19 7-3 3-9 3 9 7 3-7 3-3 9-3-9zm32 39 6-2 3-9 3 9 7 2-7 3-3 10-3-10z"/>
+  <path d="M96 38l-13-9m26 2-9-14m22 7-3-11m15 7 1-12m14 7 2-6M70 66H47m12 5H40m177 2h32m-21-6h10" stroke="#dfaa56" stroke-width="2.6"/>
+  <g stroke="#122f3c" stroke-width="2.7">
+    <!-- Oak chest, shown three-quarter view -->
+    <g transform="rotate(-9 140 65)">
+      <path d="M77 47q1-24 21-25h78q27 0 27 30v44l-42 10H76z" fill="#ce5534" stroke-width="3.5"/>
+      <path d="M77 47l42 10v48H77zm42 10q-1-26-27-33l83-1q27 0 28 29z" fill="#dfaa56"/>
+      <path d="M78 56l42 10 82-7v40l-87 12-37-10z" fill="#ce5534"/>
+      <path d="M78 56l42 10v44l-42-9z" stroke="none" fill="#122f3c"/>
+      <path d="M83 49q0-18 11-20 14-1 16 26zm38-10q-5-9-13-12h67q16 0 20 17l-72 3z" fill="#ce5534"/>
+      <path d="M83 44l26 5M87 37l18 5m12-11h69m-65 6h69m-67 5 68-1m-69 34 81-8m-81 19 80-9m-81 20 81-10" fill="none" stroke-width="1.75"/>
+      <path d="M127 70l14-1m36-3 10-1m-23 12 18-2m-39 6 6-1m14 8 11-1m-41 5 16-2m-25-62h12m16 0h21m-47 11 31-1m13 0h12m-93-5 5-2" stroke="#fff2d1" stroke-width="1.6"/>
+      <path d="M84 62l1 25 21 10V68z" fill="#ce5534"/>
+      <path d="M85 73l20 5m-20 3 20 6m-16-20 9 2" fill="none" stroke-width="1.7"/>
+      <!-- Brass straps and lock -->
+      <path d="M111 99V55q-2-31-20-31l10-2q20 2 22 36v45zm79-3V49q-1-23-21-26l9-1q23 1 24 27v46z" fill="#dfaa56"/>
+      <path d="M77 47l38 9 88-6v10l-88 5-38-10z" fill="#dfaa56"/>
+      <path d="M82 50l29 8m12 0 63-5" stroke-width="2" stroke="#fff2d1"/>
+      <path d="M81 71v6m36 1v2m0 9v1m0-44v2m79 24v1m0-6v1m-3-26v1m-56 17h1m40-3h1" stroke-width="3"/>
+      <path d="M145 56q0-10 10-10t10 9v12q-10 12-20 1z" fill="#dfaa56"/>
+      <path d="M154 55a1.6 1.6 0 1 0 2 3l1 6h-4l2-6a1.6 1.6 0 1 0-1-3" fill="#122f3c"/>
+    </g>
+    <!-- Foam over the waterline -->
+    <path d="M26 112l31-4-16-9 15 1-6-16q13 14 29 12l-9-20q19 18 35 16t27 5q-11-4-19 4 29 10 51-4 14-9 31-7l27-12-7 13 18-7-14 20 35 4-24 4 5 3-48 2-38 8-14-6-54 3 14-6z" fill="#317b7a"/>
+    <path d="M66 104l-9-10q16 7 30 5l-8-12q10 9 20 8-6 2-7 7l13-5q11-4 17-2l-18 9-4-2-11 6 1-6zm53 3q23 5 44-6l9-2q-24 21-53 8zm48-4q16-13 30-11l18-9-8 11 19-5q-11 12-19 12l3-5-17 7 4-6-11 4 1-4z" stroke="none" fill="#fff2d1"/>
+    <path d="M55 108l23 3m10 1 20-4m-7 10 12-4 17 2m23 2 28-11m-1 6 10-2m11-4 18-4m-181 3-13-3m204-3 16-6m-78 30h23m-143-4h19M62 87q-13-4-16-12 11 2 16 12zm3-6q-7-11-2-15 6 5 2 15zm169 5q7-10 15-6-5 6-15 6z" fill="none" stroke-width="2"/>
+  </g>
+</svg>
