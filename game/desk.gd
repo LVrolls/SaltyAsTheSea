@@ -1,103 +1,207 @@
 extends Node3D
-## Orthographic camera. Every coordinate on the physical sheet projects
-## to a known base-resolution canvas pixel, including at other window sizes.
+## A seated viewpoint over a physical desk. World distances are in millimetres.
 const Ship = preload("res://game/ship.gd")
 const Surface = preload("res://game/surface.gdshader")
-const COS := 0.89
+const Cabin = preload("res://game/cabin.gd")
+const Instruments = preload("res://game/instruments.gd")
+const Stationery = preload("res://game/stationery.gd")
+const Sea = preload("res://game/sea.gd")
+
 const VIEW := Vector2(1600, 1000)
-const SHEET := Rect2(48, 112, 1096, 605)
+const SHEET := Vector2(1096, 605)
+const ORIGIN := Vector3(-548, 6, -416)
+const DEPTH := 662.0
+const EYE := Vector3(0, 590, 820)
+const LEAN := Vector3(212, 1080, 410)
+const PLANE := Plane(Vector3.UP, ORIGIN.y)
 var boat: Node3D
 var viewport: SubViewport
-var _grain := NoiseTexture2D.new()
+var camera := Camera3D.new()
+var focused := false
+var inspecting := false
 var _motion: Tween
-
-
-func _at(pixel: Vector2, height: float) -> Vector3:
-	return Vector3(pixel.x - 800, height, (pixel.y - 500 + sqrt(1.0 - COS * COS) * height) / COS)
+var _transition: Tween
+var _look := Vector2.ZERO
+var _lean := 0.0
+var _materials := Instruments.new()
+var _stationery := Stationery.new()
 
 
 func build(ink: Node2D) -> void:
-	var camera := Camera3D.new()
-	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = VIEW.y
-	camera.far = 5000
-	camera.position = Vector3(0, COS, sqrt(1.0 - COS * COS)) * 2000
+	camera.name = "Captain"
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.near = 10.0
+	camera.far = 250000.0
 	add_child(camera)
-	camera.look_at(Vector3.ZERO)
 	camera.current = true
+	_pose(0)
 	var env := WorldEnvironment.new()
 	env.environment = Environment.new()
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color("fff7ec")
-	env.environment.ambient_light_energy = 0.42
+	env.environment.ambient_light_color = Color("f9e9d9")
+	env.environment.ambient_light_energy = .43
+	env.environment.background_mode = Environment.BG_COLOR
+	env.environment.background_color = Color("4e879c")
 	add_child(env)
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-57, 46, 0)
-	sun.light_energy = 0.46
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 3400
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.shadow_bias = 0.035
-	sun.shadow_normal_bias = 0.4
+	sun.name = "Late afternoon"
+	sun.position = Vector3(-1150, 1560, -2640)
 	add_child(sun)
-	var noise := FastNoiseLite.new()
-	noise.seed = 114
-	noise.frequency = 0.044
-	noise.fractal_octaves = 5
-	_grain.width = 1024
-	_grain.height = 1024
-	_grain.noise = noise
-	_grain.seamless = true
+	sun.look_at(Vector3.ZERO)
+	sun.light_color = Color("ffeed7")
+	sun.light_energy = .48
+	sun.shadow_opacity = .73
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 3600
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_split_1 = 0.48
+	sun.shadow_bias = 0.025
+	sun.shadow_normal_bias = 0.5
+
+	var bounce := DirectionalLight3D.new()
+	bounce.name = "Reflected skylight"
+	bounce.position = Vector3(1150, 1540, 1550)
+	add_child(bounce)
+	bounce.look_at(Vector3.ZERO)
+	bounce.light_color = Color("d2e9ff")
+	bounce.light_energy = .29
+
+	var cabin := Cabin.new()
+	add_child(cabin)
+	add_child(Sea.new())
+	add_child(_materials)
+	add_child(_stationery)
 	viewport = SubViewport.new()
 	viewport.disable_3d = true
-	viewport.size = Vector2i(SHEET.size)
+	viewport.size = Vector2i(SHEET * 2)
+	ink.scale = Vector2(2, 2)
 	viewport.transparent_bg = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	add_child(viewport)
 	viewport.add_child(ink)
-	_plane(Rect2(-20, -20, 1640, 1040), -8.0, false)
-	_plane(SHEET, 0.0, true)
-	for x in [44, 1148]:
-		_roller(x, 10, 615, "dbb578")
-		_roller(x, 5, 635, "623217")
-		for y in [105, 724]:
-			_roller(x, 12, 10, "9e5a27", y)
-			_roller(x, 13, 3, "edb961", y - 3)
-			_roller(x, 8, 8, "55301a", y + (-7 if y < 400 else 7))
+	_chart_surface()
 	boat = Ship.new()
+	boat.scale = Vector3.ONE * 1.48
 	add_child(boat)
 
 
-func _plane(rect: Rect2, h: float, paper: bool) -> void:
-	var plane := PlaneMesh.new()
-	plane.size = rect.size / Vector2(1, COS)
+func _chart_surface() -> void:
+	var noise := FastNoiseLite.new()
+	noise.seed = 114
+	noise.frequency = 0.044
+	noise.fractal_octaves = 5
+	var grain := NoiseTexture2D.new()
+	grain.width = 1024
+	grain.height = 1024
+	grain.noise = noise
+	grain.seamless = true
 	var mat := ShaderMaterial.new()
 	mat.shader = Surface
-	mat.set_shader_parameter("fiber", _grain)
-	mat.set_shader_parameter("paper", paper)
-	if paper:
-		mat.set_shader_parameter("chart", viewport.get_texture())
+	mat.set_shader_parameter("fiber", grain)
+	mat.set_shader_parameter("chart", viewport.get_texture())
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(SHEET.x, DEPTH)
+	plane.subdivide_width = 120
+	plane.subdivide_depth = 16
 	plane.material = mat
-	var obj := MeshInstance3D.new()
-	obj.mesh = plane
-	obj.position = _at(rect.get_center(), h)
-	add_child(obj)
+	var page := MeshInstance3D.new()
+	page.name = "Captain's chart"
+	page.mesh = plane
+	page.position = _on_table(SHEET * .5)
+	add_child(page)
 
 
-func _roller(x: float, r: float, length_y: float, color: String, y := 414.5) -> void:
-	var obj := MeshInstance3D.new()
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = r
-	mesh.bottom_radius = r
-	mesh.height = length_y / COS
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(color)
-	mat.roughness = .66
-	mesh.material = mat
-	obj.mesh = mesh
-	obj.rotation.x = PI / 2
-	obj.position = _at(Vector2(x, y), 6.0)
-	add_child(obj)
+func _on_table(pixel: Vector2) -> Vector3:
+	return ORIGIN + Vector3(pixel.x, 0, pixel.y * DEPTH / SHEET.y)
+
+
+## Godot's canvas_items stretch transforms input into logical canvas pixels.
+## Use the same projection as the camera, independent of physical window size.
+func _focal_length() -> float:
+	return VIEW.y * 0.5 / tan(deg_to_rad(camera.fov) * 0.5)
+
+
+func screen_for(pixel: Vector2) -> Vector2:
+	var view := camera.to_local(_on_table(pixel))
+	return VIEW * .5 + Vector2(view.x, -view.y) * _focal_length() / -view.z
+
+
+func _ray(screen: Vector2) -> Vector3:
+	var v: Vector2 = (screen - VIEW * .5) / _focal_length()
+	return (camera.global_basis * Vector3(v.x, -v.y, -1)).normalized()
+
+
+func paper_at(screen: Vector2) -> Vector2:
+	var intersection = PLANE.intersects_ray(camera.global_position, _ray(screen))
+	if intersection == null:
+		return Vector2(-9999, -9999)
+	var p: Vector3 = intersection - ORIGIN
+	return Vector2(p.x, p.z * SHEET.y / DEPTH)
+
+
+func prop_at(screen: Vector2) -> String:
+	if focused or inspecting:
+		return ""
+	var dir := _ray(screen)
+	var eye := camera.global_position
+	# Low-cost picking volumes around the instruments, all in table space.
+	if AABB(Vector3(-816, 0, -526), Vector3(192, 395, 192)).intersects_ray(eye, dir) != null:
+		return "lamp"
+	if AABB(Vector3(-815, 0, -141), Vector3(232, 64, 232)).intersects_ray(eye, dir) != null:
+		return "compass"
+	for item: MeshInstance3D in _stationery.get_children():
+		var bounds: AABB = item.transform * item.get_aabb()
+		if bounds.grow(6).intersects_ray(eye, dir) != null:
+			return "journal" if item.name in ["Spyglass", "Books", "Coins"] else "ink"
+	return ""
+
+
+func _pose(t: float) -> void:
+	_lean = t
+	camera.position = EYE.lerp(LEAN, t) + Vector3(0, 60, 0) * sin(t * PI)
+	camera.rotation_degrees = Vector3(-lerpf(22, 70, t) + _look.y, _look.x, 0)
+	camera.fov = lerpf(65, 51, t)
+
+
+func set_focus(value: bool, animated := true) -> void:
+	focused = value
+	inspecting = false
+	_look = Vector2.ZERO
+	if _transition:
+		_transition.kill()
+	var goal := 1.0 if focused else 0.0
+	if not animated:
+		_pose(goal)
+	else:
+		_transition = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_transition.tween_method(_pose, _lean, goal, 0.57)
+
+
+func toggle_lamp() -> bool:
+	return _materials.toggle_lamp()
+
+
+func look(delta: Vector2) -> void:
+	if focused:
+		return
+	inspecting = true
+	if _transition:
+		_transition.kill()
+	_look = (_look - delta * .14).clamp(Vector2(-42, -32), Vector2(42, 37))
+	_pose(0.0)
+
+
+func _turn(angle: Vector2) -> void:
+	_look = angle
+	_pose(0.0)
+
+
+func recenter() -> void:
+	inspecting = false
+	if _transition:
+		_transition.kill()
+	_transition = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_transition.tween_method(_turn, _look, Vector2.ZERO, .4)
 
 
 func redraw() -> void:
@@ -110,7 +214,7 @@ func face(course: Vector2) -> void:
 
 
 func place(at: Vector2, animated := true) -> void:
-	var goal := _at(at + SHEET.position, 0.2)
+	var goal := _on_table(at) + Vector3.UP * .25
 	if _motion:
 		_motion.kill()
 	if animated:

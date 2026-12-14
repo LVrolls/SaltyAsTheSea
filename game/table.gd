@@ -4,6 +4,7 @@ const Voyage = preload("res://game/voyage.gd")
 const Navigation = preload("res://game/navigation.gd")
 const Desk = preload("res://game/desk.gd")
 const Chart = preload("res://game/chart.gd")
+const Hand = preload("res://game/hand.gd")
 const Hud = preload("res://ui/hud.gd")
 const Sound = preload("res://game/sound.gd")
 const Save = preload("res://game/save.gd")
@@ -13,6 +14,10 @@ var nav := Navigation.new()
 var chart := Chart.new()
 var desk := Desk.new()
 var hud := Hud.new()
+var hand := Hand.new()
+var hidden_ui := false
+var _right_down := false
+var _press := Vector2.ZERO
 var sound := Sound.new()
 var save := Save.new()
 var crew := 0
@@ -54,6 +59,12 @@ func _ready() -> void:
 	add_child(layer)
 	layer.add_child(hud)
 	hud.build(self)
+	var art := Hud.new()
+	art.as_hand = true
+	art.g = self
+	art.v = v
+	desk.camera.add_child(hand)
+	hand.setup(desk.camera, art)
 	if v.phase != "port":
 		chart.marker = nav.estimated
 		chart.route = nav.route
@@ -68,6 +79,15 @@ func _refresh(persist := true) -> void:
 	chart.queue_redraw()
 	desk.redraw()
 	hud.queue_redraw()
+	hand.update_cards(
+		(
+			v.phase == "sailing"
+			and not desk.focused
+			and not hidden_ui
+			and not desk.inspecting
+			and modal == ""
+		)
+	)
 	if persist and not _protect_save:
 		var ok := save.write(
 			v, nav, chart, {"crew": crew, "sound": audio_on, "sponsor": sponsor, "message": message}
@@ -92,22 +112,59 @@ func bonus() -> int:
 	return 2 if sponsor and ends_at_light() else 0
 
 
+func set_view(value: bool) -> void:
+	if not chart.draft.is_empty():
+		_finish_stroke()
+	_right_down = false
+	hidden_ui = false
+	desk.set_focus(value)
+	hud.clear_hover()
+	sound.play("draw")
+	_refresh(false)
+
+
+func _instrument(prop: String) -> void:
+	match prop:
+		"lamp":
+			desk.toggle_lamp()
+			sound.play("click")
+		"ink":
+			act("tool2")
+			set_view(true)
+		"journal":
+			act("help")
+		"compass":
+			act("tool0")
+			set_view(true)
+
+
 func on_sheet(p: Vector2) -> bool:
-	var location := p - Desk.SHEET.position
+	var location := desk.paper_at(p)
 	return Chart.LIMIT.has_point(chart.point(location)) and location.y > 80
 
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
-			act("back")
+			if modal != "" or not chart.draft.is_empty():
+				act("back")
+			elif hidden_ui or desk.focused:
+				set_view(false)
 		elif modal != "":
 			return
+		elif event.keycode == KEY_TAB:
+			set_view(not desk.focused)
+		elif event.keycode == KEY_H and not desk.focused:
+			hidden_ui = not hidden_ui
+			hud.clear_hover()
+			_refresh(false)
 		elif event.keycode == KEY_F11:
 			var window := get_window()
 			window.mode = (
 				Window.MODE_WINDOWED if window.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 			)
+		elif hidden_ui or desk.inspecting:
+			return
 		elif event.keycode == KEY_SPACE:
 			match v.phase:
 				"port":
@@ -121,15 +178,41 @@ func _input(event: InputEvent) -> void:
 		elif event.is_action_pressed("ui_undo"):
 			act("tool4")
 	elif event is InputEventMouseMotion:
+		if _right_down and not desk.focused and modal == "" and chart.draft.is_empty():
+			if desk.inspecting or event.position.distance_to(_press) > 3:
+				var starting := not desk.inspecting
+				desk.look(event.relative)
+				if starting:
+					hud.clear_hover()
+					_refresh(false)
+			return
+		if hidden_ui:
+			return
 		hud.point(event.position)
 		if not chart.draft.is_empty() and on_sheet(event.position):
-			var local: Vector2 = event.position - Desk.SHEET.position
+			var local: Vector2 = desk.paper_at(event.position)
 			if local.distance_to(chart.draft[-1]) > 2.0:
 				chart.draft.append(local)
 				_refresh(false)
 	elif event is InputEventMouseButton:
-		if event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
-			act("tool4" if modal == "" else "back")
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			if event.pressed:
+				_right_down = true
+				_press = event.position
+			else:
+				_release_look()
+			return
+		if (
+			event.pressed
+			and modal == ""
+			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]
+		):
+			var toward: bool = event.button_index == MOUSE_BUTTON_WHEEL_UP
+			if toward != desk.focused:
+				set_view(toward)
+			return
+		if hidden_ui or _right_down:
+			return
 		if event.button_index != MOUSE_BUTTON_LEFT:
 			return
 		if not event.pressed:
@@ -139,8 +222,31 @@ func _input(event: InputEvent) -> void:
 		var id := hud.hit(event.position)
 		if id != "":
 			act(id)
-		elif modal == "" and on_sheet(event.position):
-			_on_paper(event.position - Desk.SHEET.position, event.shift_pressed)
+		elif modal == "":
+			var prop := desk.prop_at(event.position)
+			if prop != "":
+				_instrument(prop)
+			elif on_sheet(event.position):
+				_on_paper(desk.paper_at(event.position), event.shift_pressed)
+
+
+func _release_look() -> void:
+	if not _right_down:
+		return
+	_right_down = false
+	if desk.inspecting:
+		desk.recenter()
+		_refresh(false)
+	elif not hidden_ui:
+		act("tool4" if modal == "" else "back")
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _right_down:
+		_right_down = false
+		if desk.inspecting:
+			desk.recenter()
+			_refresh(false)
 
 
 func _on_paper(local: Vector2, insert := false) -> void:
@@ -320,6 +426,9 @@ func _set_tool(i: int) -> void:
 func act(id: String) -> void:
 	var previous := v.phase
 	match id:
+		"view":
+			set_view(not desk.focused)
+			return
 		"help":
 			modal = "help"
 		"back", "mark_ok":
@@ -356,6 +465,8 @@ func act(id: String) -> void:
 			tool = 0
 			_undo.clear()
 			message = v.note
+			if desk.focused:
+				set_view(false)
 			sound.play("sail")
 		"step":
 			if not v.can_move() or nav.route.is_empty():
