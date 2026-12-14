@@ -3,6 +3,9 @@ extends Node3D
 ## are geometry. Only the sky beyond the water uses a backdrop.
 const WOOD = preload("res://art/walnut.png")
 const SKY = preload("res://art/sunset.png")
+const SmallVessels = preload("res://game/small_vessels.gd")
+var _stage := 2
+var _vessel: Node3D
 var _finishes: Dictionary = {}
 var _seeded := RandomNumberGenerator.new()
 
@@ -15,15 +18,40 @@ var _travel := 0.0
 func _ready() -> void:
 	_seeded.seed = 149
 	_exterior()
-	_shell()
-	_table()
-	_curtains()
-	_accessories()
+	_refit()
 	_shade(Vector3(-720, 0.9, -430), Vector2(238, 214))
 	_shade(Vector3(-700, .9, -25), Vector2(273, 267))
 	_shade(Vector3(744, .9, -390), Vector2(370, 375))
 	_shade(Vector3(706, .9, -72), Vector2(146, 136))
 	_shade(Vector3(230, .9, -537), Vector2(512, 136))
+
+
+## Keep the ocean, camera, chart, desk props and lights alive during a refit.
+func set_stage(i: int) -> void:
+	var next := clampi(i, 0, 2)
+	if next == _stage:
+		return
+	_stage = next
+	if is_node_ready():
+		_refit()
+
+
+func _refit() -> void:
+	if is_instance_valid(_vessel):
+		_vessel.free()
+	_vessel = Node3D.new()
+	_vessel.name = ["Fishing skiff", "Coastal sloop", "Quarter gallery"][_stage]
+	add_child(_vessel)
+	if _stage < 2:
+		var small := SmallVessels.new()
+		_vessel.add_child(small)
+		small.build(_stage)
+	else:
+		_seeded.seed = 149
+		_shell()
+		_curtains()
+	_table()
+	_accessories()
 
 
 func _shade(at: Vector3, extent: Vector2) -> void:
@@ -64,7 +92,7 @@ func _add(mesh: Mesh, at: Vector3, code: String, angles := Vector3.ZERO) -> Mesh
 	item.position = at
 	item.rotation_degrees = angles
 	item.material_override = _finish(code)
-	add_child(item)
+	_vessel.add_child(item)
 	return item
 
 
@@ -97,7 +125,9 @@ func _exterior() -> void:
 			var t: float = (x + vert.x) / 100.
 			var theta: float = (t - .5) * 3.22
 			# Sun in the window left of centre. Original horizon is at 83.8% height.
-			var u := clampf(.5 + theta / 2.28, 0.001, 0.999)
+			# Compress the outer quarters of the painting where a skiff has no walls.
+			var edge := maxf(absf(theta) - .60, 0.)
+			var u := .5 + signf(theta) * (minf(absf(theta), .60) / 2.28 + edge * .229)
 			var y: float = (.838 - vert.y) * 1.57 - .032
 			background.set_uv(Vector2(u, vert.y))
 			background.add_vertex(Vector3(sin(theta), y, -cos(theta)) * 134000.)
@@ -183,14 +213,14 @@ func _shell() -> void:
 	fill.light_energy = 2.3
 	fill.omni_range = 1730
 	fill.omni_attenuation = .66
-	add_child(fill)
+	_vessel.add_child(fill)
 
 
 func _bookcase(side: int) -> void:
 	var root := Node3D.new()
 	root.position = Vector3(1700 * side, 0, -943)
 	root.rotation.y = -side * .5
-	add_child(root)
+	_vessel.add_child(root)
 	for i in 5:
 		var h: float = -260 + 245 * i
 		var shelf := _box(Vector3(0, h, 38), Vector3(600, 33, 302), "oake4bda2")
@@ -265,14 +295,14 @@ func _curtains() -> void:
 		cloth.cull_mode = BaseMaterial3D.CULL_DISABLED
 		cloth.roughness = .95
 		fabric.material_override = cloth
-		add_child(fabric)
+		_vessel.add_child(fabric)
 		for y in [241, 251, 265]:
 			_lathe(Vector3(side * 1350, y, -1075), 107, 10, "edb964")
 		_lathe(Vector3(side * 1280, 164, -998), 5, 145, "edb964")
 		_lathe(Vector3(side * 1280, 72, -998), 22, 57, "bb8240", Vector3.ZERO, .4)
 
 
-func _table() -> void:
+func _gallery_table() -> void:
 	_box(Vector3(0, -56, -142.5), Vector3(1940, 106, 1015), "oakba8460")
 	_box(Vector3(0, -20, -142.5), Vector3(1960, 15, 1035), "oakfdc38e")
 	_box(Vector3(0, -90, -142.5), Vector3(1954, 20, 1028), "oakceaf83")
@@ -295,11 +325,19 @@ func _table() -> void:
 		_box(Vector3(0, 1, z + 7), Vector3(1877, 2, 2), "edb964")
 	_box(Vector3(0, 15, -632), Vector3(1930, 35, 34), "oakd69f76")
 	_box(Vector3(0, -51, 369), Vector3(1932, 6, 6), "bb8240")
-	_box(Vector3(0, 2, -85), Vector3(1190, 4, 760), "153838")
+
+
+func _table() -> void:
+	if _stage == 2:
+		_gallery_table()
+	# Shared drawing surface and roller axes must match desk.gd hit tests.
+	var backing: String = ["634433", "184555", "153838"][_stage]
+	var border := "dcb070" if _stage == 0 else "edb964"
+	_box(Vector3(0, 2, -85), Vector3(1190, 4, 760), backing)
 	for x in [-587, 587]:
-		_box(Vector3(x, 4.6, -85), Vector3(2, 1, 747), "edb964")
+		_box(Vector3(x, 4.6, -85), Vector3(2, 1, 747), border)
 	for z in [-456, 286]:
-		_box(Vector3(0, 4.6, z), Vector3(1174, 1, 2), "edb964")
+		_box(Vector3(0, 4.6, z), Vector3(1174, 1, 2), border)
 	for x in [-551, 551]:
 		var angle := Vector3(90, 0, 0)
 		_lathe(Vector3(x, 22, -85), 20, 662, "e3c18b", angle)
@@ -315,7 +353,7 @@ func _table() -> void:
 
 func _accessories() -> void:
 	# Spare charts laid behind the main parchment.
-	for i in 3:
+	for i in _stage + 1:
 		var x: float = 230 + i * 5
 		var y: float = 21 if i != 2 else 55
 		var z: float = -537 if i == 2 else -559 + i * 43
@@ -325,11 +363,17 @@ func _accessories() -> void:
 			_lathe(Vector3(x + a * 124, y, z), 22, 9, "753727", axis)
 			for r in [15, 10, 5]:
 				_lathe(
-					Vector3(x + a * (196 - 4 * i), y, z), r, 1.8, "a16e3a" if r == 10 else "d8ad78", axis
+					Vector3(x + a * (196 - 4 * i), y, z),
+					r,
+					1.8,
+					"a16e3a" if r == 10 else "d8ad78",
+					axis
 				)
 
 
-func set_horizon(travel: float, azimuth: float, daylight: float, storm: float, merchant: float) -> void:
+func set_horizon(
+	travel: float, azimuth: float, daylight: float, storm: float, merchant: float
+) -> void:
 	_travel = travel
 	var sky: ShaderMaterial = _horizon.material_override
 	sky.set_shader_parameter("drift", travel * .136)

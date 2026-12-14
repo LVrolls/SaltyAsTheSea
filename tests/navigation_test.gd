@@ -1,12 +1,17 @@
 extends SceneTree
 
 const Nav := preload("res://game/navigation.gd")
+const Atlas := preload("res://game/atlas.gd")
+const Story := preload("res://game/story.gd")
 var _failures := 0
 
 
 func _initialize() -> void:
+	_atlas()
+	_outer_ports()
 	_trade_lane()
-	_waypoints()
+	_river_passage()
+	_boundaries()
 	_vistas()
 	_legs()
 	_measurements()
@@ -21,66 +26,163 @@ func _check(result: bool, label: String) -> void:
 		_failures += 1
 
 
+func _atlas() -> void:
+	var printed := {}
+	var names := {}
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			var id := Vector2i(x, y)
+			_check(Atlas.page(Atlas.center(id)) == id, "sheet center round-trip")
+			names[Atlas.title(id)] = true
+			var count := absi(x) + absi(y)
+			_check(Atlas.danger(id) == [0.0, 1.0, 1.5][count], "chart danger")
+			var sites := Atlas.public_sites(id)
+			_check(sites.size() >= 2, "at least two printed landmarks")
+			var has_port := false
+			for site in sites:
+				_check(Atlas.page(site.at) == id, "printed on the correct sheet")
+				printed[site.name] = true
+				has_port = has_port or site.type == "port"
+			_check(has_port, "each page has a port")
+	_check(names.size() == 9, "nine distinct chart titles")
+	_check(Atlas.public_sites(Vector2i.ZERO).size() == 7, "original central coast on printed map")
+	var all := {}
+	for site in Atlas.sites():
+		_check(Atlas.inside(site.at) and not all.has(site.name), "valid unique landmark")
+		all[site.name] = true
+	_check(all.has("漏沙礁") and not printed.has("漏沙礁"), "hidden reefs omitted from maps")
+	_check(Atlas.page(Vector2(7.5, 4)) == Vector2i.ONE, "shared edge goes southeast")
+	_check(Atlas.inside(Atlas.EXTENT) and not Atlas.inside(Atlas.EXTENT + Vector2.RIGHT), "sea limits")
+	_check(not Atlas.inside(Vector2(NAN, 0)), "reject invalid point")
+	var inner := Nav._region(Vector2i.ZERO)
+	var outer := Nav._region(Vector2i(15, 0))
+	var corner := Nav._region(Vector2i(10, 9))
+	_check(inner.beast < outer.beast and outer.beast < corner.beast, "risk grows farther out")
+	_check(inner.flow.length() < outer.flow.length(), "stronger currents beyond the central page")
+
+
+func _outer_ports() -> void:
+	for site in Atlas.sites():
+		var id := Atlas.page(site.at)
+		if site.type != "port" or id == Vector2i.ZERO:
+			continue
+		var nav := Nav.new()
+		nav.begin([], 4551)
+		for turn in 5:
+			if nav.estimated.distance_to(site.at) < 0.001:
+				break
+			nav.route.append(nav.estimated.move_toward(site.at, 2.5))
+			nav.step()
+			# This is a player action, never part of navigation.
+			nav.estimated = nav.legs[-1].estimated
+		if nav.port == "":
+			var clue := nav.survey(true)
+			_check(clue.contains(site.name), "coast sighted near " + site.name)
+			var correction := Vector2.RIGHT if clue.contains("在东") else Vector2.LEFT
+			nav.route.append(nav.estimated + correction)
+			nav.step()
+		_check(nav.port == site.name and nav.region_id() == id, "reachable port " + site.name)
+
+
 func _trade_lane() -> void:
 	var nav := Nav.new()
-	var plan: Array[Vector2] = [Vector2(6, 0)]
+	var plan: Array[Vector2] = [Vector2(2.5, 0)]
 	for seed_value in range(40):
 		nav.begin(plan, seed_value)
 		_check(nav.port.is_empty() and nav.sightings.is_empty(), "no docking at departure")
 		_check(nav.distance == 0.0 and nav.estimated == Vector2.ZERO, "navigation reset")
-		for turn in range(1, 7):
-			var event := nav.step()
-			_check(nav.estimated == Vector2(turn, 0), "undisturbed marker follows chart")
-			_check(nav.hint.length() <= 28, "short lookout message")
-			if turn == 2:
-				_check(event.name == "拾贝滩", "first landfall")
-			if turn == 5:
-				_check(nav.sightings.size() == 1, "lighthouse visible only when close")
-				_check(nav.sightings[0].pos != Vector2(6, 0), "sighting uses dead reckoning")
-			if turn == 6:
-				_check(nav.port == "灯塔港" and event.type == "port", "safe trade lane")
-				_check(nav.distance == 6.0 and nav.route.is_empty(), "end of route")
-			else:
-				_check(nav.port == "" and event.type != "port", "no premature docking")
-	_check(plan.size() == 1, "the plan itself was not consumed")
-	var traced: Array[Vector2] = []
-	for mark in range(1, 49):
-		traced.append(Vector2(mark / 8.0, 0))
-	nav.begin(traced, 48)
-	for turn in range(6):
+		var event := nav.step()
+		_check(nav.estimated == Vector2.ZERO and nav.route.is_empty(), "marker stays in hand")
+		_check(event.name == "拾贝滩" and nav.port == "", "first landfall")
+		for sight in nav.sightings:
+			_check(sight.size() == 4 and sight.clue.contains(sight.name), "clue and identity only")
+			_check(not sight.has("pos") and not sight.has("at"), "no position in sightings")
+		nav.estimated = Vector2(2.5, 0)
+		nav.route.append(Vector2(5, 0))
 		nav.step()
-	_check(nav.port == "灯塔港" and nav.estimated == Vector2(6, 0), "freehand and precise routes agree")
+		_check(nav.hint.length() <= 32 and nav.hint.contains("灯塔港"), "lighthouse sighted")
+		nav.estimated = Vector2(5, 0)
+		nav.route.append(Vector2(6, 0))
+		_check(nav.step().type == "port" and nav.port == "灯塔港", "safe trade lane")
+		_check(nav.distance == 6.0 and nav.estimated == Vector2(5, 0), "manual marker at arrival")
+	_check(plan.size() == 1, "the original plan was not consumed")
+	nav.begin([], 321)
+	nav.estimated = Vector2(5, 0)
+	nav.route.append(Vector2(6, 0))
+	nav.step()
+	_check(nav.port == "" and nav.vista().site == "白帆港", "paper position cannot teleport ship")
+	nav.route.append(Vector2(4, 0))
+	_check(nav.step().type == "port" and nav.port == "白帆港", "actual vessel returns home")
 
 
-func _waypoints() -> void:
+func _river_passage() -> void:
 	var nav := Nav.new()
-	var a := Vector2(0.25, 0.0)
-	var b := Vector2(0.25, 0.25)
-	nav.begin([Vector2.ZERO, a, a, b, Vector2(2, 0.25)], 77)
+	var stops := {
+		"旧水闸": Vector2(-0.95, 0.425),
+		"柳堤": Vector2(-1.875, -0.125),
+		"芦灯渔村": Vector2(-2.725, 0.6),
+	}
+	for seed_value in 32:
+		var story := Story.new()
+		nav.begin([], seed_value)
+		for name in stops:
+			nav.route.append(stops[name])
+			var event := nav.step()
+			_check(event.name == name and event.type == "calm", "safe river stop at " + name)
+			_check(nav.port == "" and nav.vista().site == "白帆港", "familiar coastline, no new port")
+			_check(nav.hint.contains("引水员") and nav.hint.contains(name), "pilot names nearest stop")
+			_check(nav.survey(true).contains(name), "survey names the local landmark")
+			_check(nav.sightings[0].name == name and nav.sightings[0].size() == 4, "local report")
+			_check(story.record_survey(nav.sightings) == "", "home stops earn no survey samples")
+			nav.estimated = stops[name]
+		_check(nav._position.distance_to(nav.estimated) > 0.05, "pilot preserves drift")
+
+	nav.route.append(Vector2(-5.125, 0.6))
 	nav.step()
-	_check(nav.estimated == Vector2(0.75, 0.25), "short legs consume one combined move")
-	_check(nav.route.size() == 1, "repeated and completed points removed")
-	nav.route = [Vector2(1, 0.25)]
+	_check(nav.hint.contains("旧河道") and nav.hint.length() <= 32, "westbound pilot handoff")
+	nav.estimated = nav.legs[-1].estimated
+	nav.route.append(Vector2(-7.5, 0.6))
 	nav.step()
-	_check(nav.route.is_empty() and nav.distance == 1.25, "short last leg stops at target")
+	_check(not nav.hint.contains("引水员"), "open water beyond village")
+	nav.estimated = nav.legs[-1].estimated
+	nav.route.append(Vector2(-8.5, 0))
+	_check(nav.step().type == "port" and nav.port == "赤帆港", "westward passage remains open")
+
+
+func _boundaries() -> void:
+	var nav := Nav.new()
+	nav.begin([Vector2(6, 0), Vector2(6, 1)], 65)
 	nav.step()
-	_check(nav.distance == 1.25, "empty route does nothing")
-	nav.route.append(Vector2.ZERO)
-	_check(nav.step().type == "port" and nav.port == "白帆港", "manual return")
+	_check(nav.distance == 3.25 and nav.route.is_empty(), "hard travel cap")
+	_check(nav.legs[-1].estimated == Vector2(3.25, 0), "clip without jumping to target")
+	nav.begin([Vector2(2, 0)], 105)
+	nav._position = Vector2(22.45, 0.1)
+	nav._cell = Nav._hex_at(nav._position)
+	nav.step()
+	_check(Atlas.inside(nav._position) and nav.hint.contains("海界"), "stop at physical boundary")
+	_check(nav.distance > 0 and nav.distance < 0.1, "no charge beyond the edge")
+	nav.begin([], 106)
+	nav.estimated = Vector2(0, -11)
+	nav.route.append(Vector2(0, -15))
+	nav.step()
+	_check(nav.legs[-1].estimated == Vector2(0, -12), "stop at paper boundary")
 
 
 func _vistas() -> void:
 	var nav := Nav.new()
-	nav.begin([Vector2(6, 0)], 21)
+	nav.begin([Vector2(1, 0)], 21)
 	_check(
 		nav.vista() == {"site": "白帆港", "proximity": 1.0, "bearing": 0.0},
 		"departure vista without hidden position"
 	)
 	nav.step()
 	_check(nav.vista().site == "白帆港" and nav.port == "", "home still in sight after departure")
+	_check(nav.hint.contains("白帆港"), "lookout agrees with the visible harbour")
+	nav.route.append(Vector2(1, 0))
 	nav.step()
 	_check(nav.vista().site == "拾贝滩", "nearby beach comes into view")
-	for i in range(4):
+	for i in range(2):
+		nav.route.append(Vector2(2, 0))
 		nav.step()
 	_check(nav.vista().site == "灯塔港", "arrival vista")
 
@@ -110,74 +212,44 @@ func _legs() -> void:
 	var c := Vector2(1.5, 0.25)
 	var plan: Array[Vector2] = [Vector2.ZERO, a, a, b, c, c]
 	nav.begin(plan, 77)
-	nav.step()
+	nav.step(true)
 	var trace := nav.legs
-	_check(trace.size() == 3, "one animation sample per nonempty leg")
-	if trace.size() == 3:
-		_check(trace[0].estimated == a and trace[0].distance == 0.25, "first turn")
-		_check(trace[1].estimated == b and trace[1].distance == 0.5, "second turn")
-		_check(
-			(
-				trace[2]
-				== {
-					"distance": nav.distance,
-					"estimated": nav.estimated,
-					"course": nav.course,
-					"vista": nav.vista(),
-				}
-			),
-			"last sample matches observable state"
-		)
-		_check(trace[0].vista.proximity > trace[1].vista.proximity, "sample-specific vista")
-		_check(trace[0].course != trace[1].course, "sample-specific bearing")
+	_check(trace.size() >= 3, "animation samples include both turns")
+	_check(trace[0].estimated == a and trace[0].distance == 0.25, "first waypoint")
+	_check(trace[1].estimated == b and trace[1].distance == 0.5, "second waypoint")
+	_check(trace[0].course != trace[1].course, "heading follows the bend")
+	_check(trace[-1].estimated == c and trace[-1].vista == nav.vista(), "last sample")
+	_check(trace[-1].distance == 1.75 and nav.estimated == Vector2.ZERO, "full polyline")
+	for i in range(1, trace.size()):
+		_check(trace[i].distance > trace[i-1].distance, "sample distance increases")
 	nav.step()
-	_check(nav.legs.size() == 1 and nav.legs[0].distance == 1.75, "cumulative journey distance")
-	_check(trace.size() == 3, "previous animation samples retained by caller")
+	_check(nav.distance == 1.75 and nav.legs.is_empty(), "empty route is a no-op")
+	_check(not trace.is_empty(), "old animation remains usable")
 	nav.begin(plan, 77)
-	_check(nav.course == 0.0 and nav.legs.is_empty(), "new journey resets course and animation")
-	nav.step(true)
-	_check(nav.estimated == a and nav.route == [b, c, c], "stop skips coincident waypoints")
-	_check(is_equal_approx(nav.course, nav._position.angle()), "course includes drift")
-	var prior := nav._position
-	nav.step(true)
-	_check(nav.estimated == b and nav.distance == 0.5, "next leg on a separate turn")
-	_check(is_equal_approx(nav.course, (nav._position - prior).angle()), "course follows turn")
-	nav.step(true)
-	_check(nav.estimated == Vector2(1.25, 0.25) and nav.distance == 1.5, "one mile maximum")
-	nav.step(true)
-	_check(nav.route.is_empty() and nav.distance == 1.75, "no extra turn for repeated endpoint")
-	nav.step(true)
-	_check(nav.legs.is_empty() and nav.distance == 1.75, "no samples for empty step")
+	nav.step(false)
+	_check(nav.legs == trace, "same movement for click and freehand route")
 
 
 func _measurements() -> void:
 	var nav := Nav.new()
-	nav.begin([Vector2(0, -4)], 15)
-	for turn in range(3):
-		nav.step()
-	var offset := nav.estimated - nav._position
-	_check(offset.length() > 0.2 and nav.sightings.is_empty(), "offshore drift")
+	nav.begin([Vector2(0, -3)], 15)
+	nav.step()
+	nav.estimated = Vector2(-2, 3)
+	nav.route.append(Vector2(-2, 1))
+	var original := nav._position
 	nav.weather_clear = false
-	nav.survey(true)
-	_check(nav.estimated == Vector2(0, -3), "no fix in offshore storm")
+	_check(nav.survey(true).contains("遮星"), "overcast observation")
 	nav.weather_clear = true
-	nav.survey(true)
-	_check(nav.estimated.x == 0 and absf(nav.estimated.y - nav._position.y) <= 0.0626, "latitude only")
-	_check(nav.route == [Vector2(0, -4)], "survey keeps destination")
-	nav.begin([Vector2(6, 0)], 20)
+	for advanced in [false, true]:
+		var clue := nav.survey(advanced)
+		_check(clue.contains("偏北") and not clue.contains("白帆港"), "offshore latitude only")
+		_check(nav.estimated == Vector2(-2, 3) and nav._position == original, "observer never moves")
+		_check(nav.route == [Vector2(-2, 1)], "observation never changes course")
+	nav.begin([Vector2(2.5, 0)], 33)
 	nav.step()
-	nav.step()
-	nav.weather_clear = true
-	nav.survey(false)
-	_check(nav.estimated.y != 0 and nav.estimated.x == 2, "coastal fix moves marker")
-	nav.step()
-	_check(absf(nav.estimated.y) < 0.25, "next heading steers back to plan")
-	nav.begin([Vector2(6, 0)], 20)
-	for turn in range(5):
-		nav.step()
 	nav.weather_clear = false
-	nav.survey(true)
-	_check(nav.estimated.x != 5 and nav.estimated.y == 0, "cloudy coastal fix measures longitude only")
+	_check(nav.survey(true).contains("拾贝滩"), "coastal bearing despite clouds")
+	_check(nav.estimated == Vector2.ZERO, "no automatic coastal correction")
 
 
 func _hex_crossings() -> void:

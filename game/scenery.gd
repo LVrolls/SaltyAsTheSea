@@ -2,22 +2,25 @@ extends Node3D
 ## The gallery receives lookout observations only. It has no access to hex coordinates.
 const Harbors = preload("res://game/harbors.gd")
 const Shores = preload("res://game/shores.gd")
+const FarShore = preload("res://game/far_shores.gd")
+const River = preload("res://game/river.gd")
 const Events = preload("res://game/sea_events.gd")
 const MODEL_IDS := ["whiteport", "lighthouse", "shell", "bell", "amber", "cape", "mangrove"]
 const CONFIG := "res://art/seascapes.json"
 const OVERRIDE := "窗景.json"
 var catalog: Dictionary
 var events := Events.new()
+var river := River.new()
 var islands: Dictionary = {}
 var rain := MeshInstance3D.new()
 var storm := 0.
-var _effect := ""
-var _amount := 0.
-var _elapsed := 0.
 var sea
 var cabin
 var sun: DirectionalLight3D
 var ambient: Environment
+var _effect := ""
+var _amount := 0.
+var _elapsed := 0.
 
 
 func setup(ocean, ship, light: DirectionalLight3D, environment: Environment) -> void:
@@ -26,6 +29,14 @@ func setup(ocean, ship, light: DirectionalLight3D, environment: Environment) -> 
 	sun = light
 	ambient = environment
 	catalog = JSON.parse_string(FileAccess.get_file_as_string(CONFIG))
+	# Outer islands are cached on first sight. Their silhouettes come only
+	# from the lookout, never from the chart currently open on the table.
+	for kind in FarShore.install(catalog["海域"]):
+		var island := FarShore.new()
+		island.name = kind
+		island.visible = false
+		add_child(island)
+		islands[kind] = island
 	var path := OS.get_executable_path().get_base_dir().path_join(OVERRIDE)
 	if FileAccess.file_exists(path):
 		var f := FileAccess.open(path, FileAccess.READ)
@@ -40,6 +51,8 @@ func setup(ocean, ship, light: DirectionalLight3D, environment: Environment) -> 
 		add_child(model)
 		model.build(kind)
 		islands[kind] = model
+	add_child(river)
+	river.assemble()
 	add_child(events)
 	var plane := QuadMesh.new()
 	plane.size = Vector2(5800, 2630)
@@ -80,7 +93,10 @@ static func _unit(row: Dictionary, key: String, fallback: float) -> float:
 
 func profile(view: Dictionary, area: String, event: String) -> Dictionary:
 	var name_key: String = area if view.site == "" else view.site
+	var stage: int = River.STATIONS.find(view.site) if area == "内河" else -1
 	var row: Dictionary = catalog["海域"]["远海"].duplicate()
+	if stage in [0, 1, 2]:
+		row = {"海水": ["235e54", "226849", "245e61"][stage], "晴空": [.22, .74, .5][stage], "日照": 1.}
 	row.merge(catalog["海域"].get(name_key, {}), true)
 	row.merge(catalog["情景"].get(event, {}), true)
 	row.merge(catalog["特例"].get(name_key, {}).get(event, {}), true)
@@ -89,7 +105,8 @@ func profile(view: Dictionary, area: String, event: String) -> Dictionary:
 		row["商船"] = _unit(row, "商船", 1.) * smoothstep(.34, 1., view.proximity)
 	var kind := str(row.get("地貌", ""))
 	return {
-		"kind": kind if kind in MODEL_IDS else "",
+		"kind": kind if islands.has(kind) else "",
+		"river": stage,
 		"bearing": view.bearing,
 		"near": view.proximity,
 		"water": Color.from_string(str(row.get("海水", "")), Color("114759")),
@@ -106,10 +123,19 @@ func _process(delta: float) -> void:
 	events.show_event(_effect, _amount, _elapsed)
 
 
-func blend(a: Dictionary, b: Dictionary, t: float, travel: float, heading: float, speed: float) -> void:
+func blend(
+	a: Dictionary, b: Dictionary, t: float, travel: float, heading: float, speed: float
+) -> void:
 	var f := smoothstep(0., 1., t)
+	var inland: bool = a.river >= 0 and b.river >= 0
+	var mile := lerpf(a.river, b.river, t) if inland else -1.
+	var river_weight := 1. - smoothstep(2.55, 3., mile) if inland else 0.
+	# Calmer swells on the river. Scale about the actual waterline.
+	sea.scale.y = 1. - river_weight * .67
+	sea.position.y = -2850. * (1. - sea.scale.y)
 	storm = lerpf(a.storm, b.storm, f)
 	var day := lerpf(a.day, b.day, f)
+	river.move_to(mile, day)
 	var light := lerpf(a.sun, b.sun, f)
 	var water: Color = a.water.lerp(b.water, f)
 	var merchant := lerpf(a.merchant, b.merchant, f)
@@ -118,6 +144,10 @@ func blend(a: Dictionary, b: Dictionary, t: float, travel: float, heading: float
 	cabin.set_horizon(travel, yaw, day, storm, merchant)
 	sea.mat.set_shader_parameter("sun_direction", Vector3(tan(-.328 - yaw * 2.28), .08, -1))
 	sea.set_view(travel, speed, heading, storm, water, light * (1. - day * .84))
+	if inland:
+		# Looking out over the bow. End flush with the first coastal frame.
+		sea.mat.set_shader_parameter("course", Vector4(0., 150. - river.position.z * .001, 1., 0.))
+		sea.mat.set_shader_parameter("wake", Vector3.ZERO)
 	sun.light_energy = lerpf(.18, .48, light)
 	sun.light_color = Color("ffeed7").lerp(Color("d3edff"), maxf(day, storm))
 	ambient.ambient_light_color = Color("f9e9d9").lerp(
@@ -140,6 +170,8 @@ func _land(kind: String, nearness: float, bearing: float, passage: float) -> voi
 	if kind.is_empty() or absf(passage) > .99:
 		return
 	var model: Node3D = islands[kind]
+	if model.get_child_count() == 0 and model is FarShore:
+		model.build(kind)
 	model.visible = true
 	var depth := lerpf(94500., 65900., nearness)
 	var side := 1. if bearing < 0. else -1.

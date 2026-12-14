@@ -2,13 +2,16 @@ extends RefCounted
 ## One local, versioned checkpoint. Only data fields are serialized. Never load
 ## script objects, resources or user-supplied property names from disk.
 
-const PATH := "user://captain.save"
-const VERSION := 1
+const Story = preload("res://game/story.gd")
+const Atlas = preload("res://game/atlas.gd")
+const PATH := "user://captain04.save"
+const VERSION := 2
 const MAGIC := 0x53414c54
 const HEADER := 40  # Magic, version and SHA-256
 const MAX_BYTES := 32 * 1024 * 1024
 const VOYAGE := [
 	"phase",
+	"large_hull",
 	"turn",
 	"hull",
 	"max_hull",
@@ -26,6 +29,7 @@ const VOYAGE := [
 	"build_id",
 	"sponsored",
 	"location",
+	"event_key",
 	"event_title",
 	"event_text",
 	"note",
@@ -36,6 +40,7 @@ const VOYAGE := [
 const NAV := [
 	"estimated",
 	"route",
+	"course",
 	"distance",
 	"port",
 	"weather_clear",
@@ -46,13 +51,22 @@ const NAV := [
 	"_departed",
 	"_seen"
 ]
-const CHART := ["strokes", "marks", "landmarks", "route", "wake"]
+const CHART := [
+	"page", "marker", "last_target", "pins", "strokes", "marks", "landmarks", "route", "wake"
+]
 
 var _path: String
+var _legacy_path := ""
 
 
 func _init(path: String = PATH) -> void:
-	_path = ProjectSettings.globalize_path(path)
+	_path = ProjectSettings.globalize_path(path).simplify_path()
+	# Isolated profiles may have their own old save. A custom test filename in
+	# the player's data directory must never pick up the player's original.
+	var directory := _path.get_base_dir()
+	var home := ProjectSettings.globalize_path(PATH).simplify_path().get_base_dir()
+	if path == PATH or directory.nocasecmp_to(home) != 0:
+		_legacy_path = directory.path_join("captain.save")
 
 
 func write(voyage, nav, chart, preferences: Dictionary) -> bool:
@@ -62,11 +76,9 @@ func write(voyage, nav, chart, preferences: Dictionary) -> bool:
 		"chart": _capture(chart, CHART),
 		"preferences": preferences,
 	}
-	# An in-flight route has already been consumed in part by the navigator.
+	# The navigator owns the shared course while at sea.
 	if voyage.phase == "sailing":
 		data.chart.route = data.nav.route
-	data.nav.course = nav.course
-	data.voyage.event_key = voyage.event_key
 	if not _valid(data, voyage, nav, chart):
 		return false
 	var payload := var_to_bytes(data)
@@ -90,16 +102,16 @@ func write(voyage, nav, chart, preferences: Dictionary) -> bool:
 	return false
 
 
-func read(voyage, nav, chart) -> Dictionary:
-	if not FileAccess.file_exists(_path):
+static func _read_checked(path: String, version: int) -> Dictionary:
+	if path.is_empty() or not FileAccess.file_exists(path):
 		return {}
-	var file := FileAccess.open(_path, FileAccess.READ)
+	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return {"error": "无法打开本地存档。"}
 	var size := file.get_length() - HEADER
 	if size <= 0 or size > MAX_BYTES or file.get_32() != MAGIC:
 		return {"error": "存档格式错误。"}
-	if file.get_32() != VERSION:
+	if file.get_32() != version:
 		return {"error": "存档版本不兼容。"}
 	var expected := file.get_buffer(32)
 	var payload := file.get_buffer(size)
@@ -109,22 +121,63 @@ func read(voyage, nav, chart) -> Dictionary:
 	# bytes_to_var never instantiates objects. Validate the entire checkpoint
 	# before touching any of the live models, even if just one mark is malformed.
 	var data = bytes_to_var(payload)
-	if not data is Dictionary or not _valid(data, voyage, nav, chart):
+	if not data is Dictionary or data.is_empty() or data.has("error"):
 		return {"error": "存档数据无效。"}
+	return data
+
+
+func read(voyage, nav, chart) -> Dictionary:
+	var data := _read_checked(_path, VERSION)
+	if data.is_empty() or data.has("error"):
+		return data
+	if not _valid(data, voyage, nav, chart):
+		return {"error": "存档数据无效。"}
+	# A prior in-flight checkpoint may have shared the route. Let the next
+	# checkpoint restore two independent plans before deciding what to share.
+	if is_same(chart.route, nav.route):
+		chart.route = chart.route.duplicate()
 	_restore(data.voyage, voyage, VOYAGE)
-	# Older builds stored only the localized event title.
-	voyage.event_key = data.voyage.get("event_key", "port" if voyage.phase == "port" else "calm")
-	if not data.voyage.has("event_key"):
-		for key in voyage.EVENTS:
-			if voyage.EVENTS[key][0] == voyage.event_title:
-				voyage.event_key = key
 	_restore(data.nav, nav, NAV)
-	nav.course = data.nav.get("course", 0.0)
 	nav.legs.clear()
 	_restore(data.chart, chart, CHART)
 	if voyage.phase == "sailing":
-		chart.route.assign(nav.route)
+		chart.route = nav.route
 	return data.preferences
+
+
+func import_legacy(voyage, chart) -> bool:
+	var data := _read_checked(_legacy_path, 1)
+	if not data.get("voyage") is Dictionary or not data.get("chart") is Dictionary:
+		return false
+	var old: Dictionary = data.chart
+	if not old.get("strokes") is Array or not old.get("marks") is Array:
+		return false
+	var strokes: Array[PackedVector2Array] = []
+	for line in old.strokes:
+		if not _valid_line(line):
+			return false
+		# Only the old ink used pixels. Preserve lines across sheet boundaries;
+		# clipping belongs to the chart renderer, not the importer.
+		var miles := PackedVector2Array()
+		for pixel in line:
+			miles.append((pixel - Vector2(336, 306)) / 60.0)
+		strokes.append(miles)
+	var marks: Array[Dictionary] = []
+	for mark in old.marks:
+		if not _valid_mark(mark):
+			return false
+		marks.append({"name": mark.name, "pos": mark.pos})
+	# Validate the complete hand-drawn chart before changing even one counter.
+	var career := {}
+	for key in ["coins", "level", "runs"]:
+		if not data.voyage.get(key) is int:
+			return false
+		career[key] = data.voyage[key]
+	if not voyage.restore(career):
+		return false
+	chart.strokes.append_array(strokes)
+	chart.marks.append_array(marks)
+	return true
 
 
 static func _digest(bytes: PackedByteArray) -> PackedByteArray:
@@ -170,15 +223,16 @@ static func _valid(data: Dictionary, voyage, nav, chart) -> bool:
 	var v: Dictionary = data.voyage
 	var n: Dictionary = data.nav
 	var c: Dictionary = data.chart
-	if v.has("event_key") and (not v.event_key is String or not voyage.EVENTS.has(v.event_key)):
-		return false
-	if n.has("course") and (not n.course is float or not is_finite(n.course)):
-		return false
 	if not _shape(v, voyage, VOYAGE) or not _shape(n, nav, NAV) or not _shape(c, chart, CHART):
+		return false
+	if not voyage.EVENTS.has(v.event_key) or not is_finite(n.course):
 		return false
 	if not _valid_voyage(v, voyage) or not _valid_chart(n, c):
 		return false
 	var p: Dictionary = data.preferences
+	var story = p.get("story", {})
+	if not story is Dictionary or (not story.is_empty() and not Story.valid(story)):
+		return false
 	var crew = p.get("crew", 0)
 	return (
 		not p.has("error")
@@ -249,30 +303,54 @@ static func _point(value) -> bool:
 	return value is Vector2 and value.is_finite() and value.length_squared() < 100000000
 
 
-static func _valid_chart(n: Dictionary, c: Dictionary) -> bool:
-	if not is_finite(n.distance) or n.distance < 0 or not _point(n.estimated) or not _point(n._position):
+static func _valid_line(line) -> bool:
+	if not line is PackedVector2Array or line.size() < 2:
 		return false
+	for point in line:
+		if not _point(point):
+			return false
+	return true
+
+
+static func _valid_mark(mark) -> bool:
+	return mark is Dictionary and mark.get("name") is String and _point(mark.get("pos"))
+
+
+static func _valid_chart(n: Dictionary, c: Dictionary) -> bool:
+	if not is_finite(n.distance) or n.distance < 0:
+		return false
+	if not Atlas.inside(n.estimated) or not Atlas.inside(n._position):
+		return false
+	if absi(c.page.x) > 1 or absi(c.page.y) > 1 or not Atlas.inside(c.marker):
+		return false
+	if c.last_target != Vector2.INF and not Atlas.inside(c.last_target):
+		return false
+	for pin in c.pins:
+		if not pin is Dictionary or not pin.get("kind") is int or pin.kind not in [0, 1, 2]:
+			return false
+		if not pin.get("pos") is Vector2 or not Atlas.inside(pin.pos):
+			return false
 	for points in [c.route, n.route, c.wake]:
 		for point in points:
 			if not _point(point):
 				return false
 	for line in c.strokes:
-		if not line is PackedVector2Array or line.size() < 2:
+		if not _valid_line(line):
 			return false
-		for point in line:
-			if not _point(point):
-				return false
 	for key in c.landmarks:
 		if not key is String or not _point(c.landmarks[key]):
 			return false
 	for key in n._seen:
 		if not key is String or not n._seen[key] is bool:
 			return false
-	for entries in [n.sightings, c.marks]:
-		for mark in entries:
-			if not mark is Dictionary or not mark.get("name") is String or not _point(mark.get("pos")):
-				return false
+	for mark in c.marks:
+		if not _valid_mark(mark):
+			return false
 	for sight in n.sightings:
+		if not sight is Dictionary or sight.size() != 4:
+			return false
+		if not sight.get("name") is String or not sight.get("clue") is String:
+			return false
 		if not sight.get("port") is bool or not sight.get("type") is String:
 			return false
 	return true
@@ -283,7 +361,8 @@ static func _plain(value, depth := 0) -> bool:
 		return false
 	if value is Dictionary:
 		for key in value:
-			if not key is String or not _plain(value[key], depth + 1):
+			# Dot-assignment (e.g. prefs.story = ...) creates StringName keys.
+			if typeof(key) not in [TYPE_STRING, TYPE_STRING_NAME] or not _plain(value[key], depth + 1):
 				return false
 	elif value is Array:
 		for item in value:
@@ -293,6 +372,8 @@ static func _plain(value, depth := 0) -> bool:
 		return is_finite(value)
 	elif value is Vector2:
 		return value.is_finite()
+	elif value is PackedVector2Array:
+		return _valid_line(value)
 	else:
 		return value is String or value is bool or value is int
 	return true

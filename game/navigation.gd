@@ -1,21 +1,22 @@
 extends RefCounted
 ## One chart unit is the distance between adjacent hex centers. North is -Y.
-## The chart consumes dead reckoning and sightings, never the physical positions.
+## A paper marker is the captain's guess. Movement and observation never edit it.
+const Atlas := preload("res://game/atlas.gd")
 
 const _H := 0.866025403784  # sqrt(3) / 2, separation of horizontal rows
 const _AXES := [Vector2.RIGHT, Vector2(0.5, _H), Vector2(-0.5, _H)]
 const _DOCK_RADIUS := 0.72
 const _SIGHT_RADIUS := Vector2(1.22, 0).x  # Match Vector2 precision at the visibility limit.
-const _LAND := [
-	{"name": "白帆港", "at": Vector2.ZERO, "type": "port"},
-	{"name": "灯塔港", "at": Vector2(6, 0), "type": "port"},
-	{"name": "拾贝滩", "at": Vector2(3, 0), "type": "fish"},
-	{"name": "沉钟礁", "at": Vector2(-2, -2 * _H), "type": "ruin"},
-	{"name": "琥珀岛", "at": Vector2(1.5, 3 * _H), "type": "ruin"},
-	{"name": "鲸骨岬", "at": Vector2(4.5, -3 * _H), "type": "beast"},
-	{"name": "红树湾", "at": Vector2(8, 2 * _H), "type": "fish"},
-]
+const MAX_TRAVEL := 3.25
+const _SAMPLE := 0.375
+const _COMPASS := ["东", "东南", "南", "西南", "西", "西北", "北", "东北"]
 const _PRIORITY := ["calm", "fish", "ruin", "pirate", "beast", "storm"]
+# These pilot marks belong to the familiar river, not the survey catalogue.
+const _RIVER_MARKS: Array[Dictionary] = [
+	{"name": "芦灯渔村", "at": Vector2(-2.725, 0.6), "type": "calm"},
+	{"name": "柳堤", "at": Vector2(-1.875, -0.125), "type": "calm"},
+	{"name": "旧水闸", "at": Vector2(-0.95, 0.425), "type": "calm"},
+]
 
 var estimated := Vector2.ZERO
 var route: Array[Vector2] = []
@@ -27,6 +28,21 @@ var weather_clear := true
 var sightings: Array[Dictionary] = []
 var hint := ""
 
+# Reproducible flotsam and bird life are useful even when no encounter fired.
+# The observations can be matched against the pilot's field notes, never a coordinate.
+const SIGNS := [
+	"乌鸦落在碎冰上",
+	"浮冰夹着雪白羽毛",
+	"薄雾中有铜铃声",
+	"水面浮着赭色树皮",
+	"海燕低飞",
+	"蓝色帆布漂过船舷",
+	"碎珊瑚泛粉光",
+	"水下游过金色小鱼",
+	"浪里有细黑浮石"
+]
+
+var _land := Atlas.sites() + _RIVER_MARKS
 var _position := Vector2.ZERO
 var _cell := Vector2i.ZERO
 var _departed := false
@@ -37,14 +53,13 @@ var _rng := RandomNumberGenerator.new()
 func begin(points: Array[Vector2], seed_value: int) -> void:
 	route = points.duplicate()
 	estimated = Vector2.ZERO
-	_skip_reached()
 	distance = 0.0
 	course = 0.0
 	legs = []
 	port = ""
 	weather_clear = true
 	sightings.clear()
-	hint = "白帆港出发，横流会让实船偏离船标。"
+	hint = "白帆港出发 · 水流会推船，棋子由你移动。"
 	_position = Vector2.ZERO
 	_cell = Vector2i.ZERO
 	_departed = false
@@ -52,21 +67,37 @@ func begin(points: Array[Vector2], seed_value: int) -> void:
 	_rng.seed = seed_value
 
 
-## Only the nearest coast in visual range is visible from the deck. A positive
-## bearing means starboard in the chart's east-right, south-down coordinates.
-func vista() -> Dictionary:
-	var site_name := ""
-	var nearest := _SIGHT_RADIUS
-	var bearing := 0.0
-	for site in _LAND:
-		var relative: Vector2 = site.at - _position
-		var separation := relative.length()
+static func _river(p: Vector2) -> bool:
+	return p.x >= -3.55 and p.x < 0.0 and p.y >= -0.91 and p.y <= 1.34
+
+
+func _landmark() -> Dictionary:
+	var piloted := _river(_position)
+	var nearest := INF if piloted else _SIGHT_RADIUS
+	var landmark := {}
+	for site in _land:
+		if piloted and site.type != "calm" and site.at != Vector2.ZERO:
+			continue
+		var separation := _position.distance_to(site.at)
 		if separation > nearest:
 			continue
 		nearest = separation
-		site_name = site.name
-		bearing = clampf(Vector2.from_angle(course).cross(relative.normalized()), -1.0, 1.0)
-	return {"site": site_name, "proximity": 1.0 - nearest / _SIGHT_RADIUS, "bearing": bearing}
+		landmark = site
+	return landmark
+
+
+## The coastal skyline represents the whole home island. The pilot can name
+## a stop along the river without changing the ship or spawning a new port.
+func vista() -> Dictionary:
+	var site := _landmark()
+	if site.is_empty():
+		return {"site": "", "proximity": 0.0, "bearing": 0.0}
+	var relative: Vector2 = site.at - _position
+	return {
+		"site": "白帆港" if site.type == "calm" else site.name,
+		"proximity": maxf(0.0, 1.0 - relative.length() / _SIGHT_RADIUS),
+		"bearing": clampf(Vector2.from_angle(course).cross(relative.normalized()), -1.0, 1.0),
+	}
 
 
 func sea_area() -> String:
@@ -77,108 +108,195 @@ func sea_area() -> String:
 	return "远海"
 
 
-func _skip_reached() -> void:
-	while not route.is_empty() and estimated.distance_to(route[0]) <= 0.00001:
-		route.pop_front()
+## For awarding a landfall on another sheet, not for tracking the marker.
+func region_id() -> Vector2i:
+	return Atlas.page(_position)
 
 
-func step(stop_at_waypoint := false) -> Dictionary:
-	# Hold this turn's set and drift while following as many short legs as fit.
+# Distance to the first boundary in the given direction. Clip a leg without
+# dragging the ship sideways along the edge or allowing an off-chart warp.
+static func _room(point: Vector2, velocity: Vector2, travel: float) -> float:
+	for axis in 2:
+		if absf(velocity[axis]) > 0.000001:
+			var wall := signf(velocity[axis]) * Atlas.EXTENT[axis]
+			travel = minf(travel, (wall - point[axis]) / velocity[axis])
+	return maxf(0.0, travel)
+
+
+## One submitted line is one turn. Both click and pen routes follow every bend.
+## The optional flag remains for callers that previously chose a travel mode.
+func step(_stop_at_waypoint := false) -> Dictionary:
 	legs = []
-	_skip_reached()
-	var flow: Vector2 = _region(_cell).flow
-	var remaining := 1.0
+	var planned := estimated
+	var remaining := MAX_TRAVEL
 	var event := {"type": "calm", "name": ""}
-	while remaining > 0.00001 and not route.is_empty():
-		var leg := route[0] - estimated
-		var travel := minf(leg.length(), remaining)
-		var offset := leg.limit_length(remaining)
-		var displacement := offset + flow * travel
-		course = displacement.angle()
-		_cross(displacement, event)
-		var reached := leg.length() <= remaining + 0.00001
-		if reached:
-			estimated = route.pop_front()
-			_skip_reached()
-		else:
-			estimated += offset
-		remaining -= travel
-		distance += travel
-		legs.append({"distance": distance, "estimated": estimated, "course": course, "vista": vista()})
-		if _position.length() > _DOCK_RADIUS:
-			_departed = true
-		if reached and stop_at_waypoint:
+	var observed := {}
+	var drift := Vector2.ZERO
+	var edge := false
+	var pilot := _river(_position) and _position.x < -0.1
+	for target in route:
+		if not target.is_finite() or not Atlas.inside(planned):
+			edge = true
 			break
-
-	if remaining == 1.0:
+		var heading := planned.direction_to(target)
+		while remaining > 0.00001 and planned.distance_to(target) > 0.00001:
+			# Re-sample current during long straight legs, including new regions.
+			var flow: Vector2 = _region(_cell).flow
+			var velocity := heading + flow
+			var gap := planned.distance_to(target)
+			var length := minf(gap, minf(_SAMPLE, remaining))
+			var travel := _room(_position, velocity, _room(planned, heading, length))
+			edge = travel < length - 0.000001
+			if travel <= 0.000001:
+				edge = true
+				break
+			course = velocity.angle()
+			_cross(velocity * travel, event)
+			_position = _position.clamp(-Atlas.EXTENT, Atlas.EXTENT)
+			pilot = pilot or (_river(_position) and _position.x < -0.1)
+			planned = target if travel >= gap else planned + heading * travel
+			planned = planned.clamp(-Atlas.EXTENT, Atlas.EXTENT)
+			remaining -= travel
+			distance += travel
+			drift += flow * travel
+			legs.append(
+				{"distance": distance, "estimated": planned, "course": course, "vista": vista()}
+			)
+			if _position.length() > _DOCK_RADIUS:
+				_departed = true
+			_record_visible(observed)
+			if edge:
+				break
+		if edge or remaining <= 0.00001:
+			break
+	route.clear()
+	if legs.is_empty():
+		if edge:
+			hint = "已抵外海界，改向内海再出发。"
 		return event
 	port = _at_port() if _departed else ""
-	_lookout()
+	_lookout(observed)
 	for sight in sightings:
 		if _seen.has(sight.name):
 			continue
 		_seen[sight.name] = true
-		if not sight.port:
+		if not sight.port and sight.type != "calm" and event.name == "":
 			event.name = sight.name
 			if event.type == "calm":
 				event.type = sight.type
 	if port != "":
 		event = {"type": "port", "name": port}
+	elif _river(_position):
+		event = {"type": "calm", "name": sightings[0].name}
 	weather_clear = event.type != "storm"
-	if port != "":
-		hint = "引水船正在靠近，可在%s卸货。" % port
+	var mean_flow := drift.length() / (MAX_TRAVEL - remaining)
+	var current := _direction(drift) + ("缓流" if mean_flow < 0.14 else "急流")
+	if edge:
+		hint = "%s · 海界挡住去路，请掉头。" % current
+	elif pilot and port == "白帆港":
+		hint = "%s · 引水员领回白帆港，可以卸货。" % current
+	elif port != "":
+		hint = "%s · 已抵%s，可以卸货。" % [current, port]
+	elif pilot:
+		var clue: String = sightings[0].clue if not sightings.is_empty() else "已过故乡西岸"
+		hint = "%s · 引水员领过旧河道，%s" % [current, clue]
 	elif not sightings.is_empty():
-		hint = "目击%s，已按推算方位记下。" % sightings[0].name
+		hint = "%s · %s" % [current, sightings[0].clue]
 	else:
-		var direction: String = ["东", "东南", "南", "西南", "西", "西北", "北", "东北"][roundi(
-			flow.angle() / (PI / 4)
-		)]
-		var force := "缓流" if flow.length() < 0.14 else "急流"
-		hint = "水流向%s · %s · %s" % [direction, force, "天晴可观测" if weather_clear else "云层遮星"]
+		var region := region_id()
+		var sign_text: String = SIGNS[(region.y + 1) * 3 + region.x + 1]
+		if region == Vector2i.ZERO:
+			if _cell.y < -1:
+				sign_text = "冷水泛起青色泡沫"
+			elif _cell.y > 1:
+				sign_text = "暖流里漂着海草"
+		hint = "%s · 未见陆地，%s。" % [current, sign_text]
 	return event
 
 
+static func _direction(delta: Vector2) -> String:
+	return _COMPASS[posmod(roundi(delta.angle() / (PI / 4)), 8)]
+
+
+static func _range_hint(delta: Vector2, advanced: bool) -> String:
+	var miles := delta.length()
+	if miles < 0.2:
+		return "近在船边"
+	var unit := 0.5 if advanced else 1.0
+	if miles < unit * 0.75:
+		return "在%s不到%s海里" % [_direction(delta), "半" if advanced else "一"]
+	var rounded := snappedf(miles, unit)
+	return "在%s约%s海里" % [_direction(delta), "半" if rounded == 0.5 else str(roundi(rounded))]
+
+
+func _shore_clue(site: Dictionary, advanced: bool) -> String:
+	var delta: Vector2 = site.at - _position
+	if site.type == "calm" and delta.length() > 0.03 and delta.length() < 0.2:
+		return "%s就在船的%s面" % [site.name, _direction(delta)]
+	return site.name + _range_hint(delta, advanced)
+
+
 func survey(advanced: bool) -> String:
-	# Stars give latitude; only nearby land supplies a longitude reference.
-	var shore := not sightings.is_empty() or port != ""
-	if not weather_clear and not shore:
-		return "云层遮星，附近无陆标，无法校正。"
-	var precision := 0.125 if advanced else 0.25
-	if shore:
-		estimated.x = snappedf(_position.x, precision)
-	if weather_clear:
-		estimated.y = snappedf(_position.y, precision)
-	_skip_reached()
-	_lookout()
-	var axes := "经纬度" if weather_clear and shore else ("经度" if shore else "纬度")
-	return "已校正%s，船标将驶向原定航点。" % axes
+	var site := _landmark()
+	var coast := ""
+	if not site.is_empty():
+		coast = _shore_clue(site, advanced)
+	if not weather_clear:
+		return "云层遮星 · " + (coast if coast != "" else "无陆标，暂时无法辨位。")
+	var unit := 1.0 if advanced else 2.0
+	var band := snappedf(absf(_position.y), unit)
+	var latitude := "与母港大致同纬"
+	if band > 0:
+		latitude = "较母港偏%s约%d海里" % ["北" if _position.y < 0 else "南", roundi(band)]
+	if coast == "":
+		coast = "未见陆标，仅能粗测纬度"
+	return "%s · %s" % [latitude, coast]
 
 
 func _at_port() -> String:
-	for site in _LAND:
+	for site in _land:
 		if site.type == "port" and _position.distance_to(site.at) <= _DOCK_RADIUS:
 			return site.name
 	return ""
 
 
-func _lookout() -> void:
-	sightings.clear()
-	for site in _LAND:
+func _record_visible(observed: Dictionary) -> void:
+	if _river(_position):
+		var stop := _landmark()
+		if stop.type == "calm":
+			observed[stop.name] = _shore_clue(stop, false)
+		return
+	for site in _land:
+		if site.type == "calm" and _position.x >= 0:
+			continue
 		if site.at == Vector2.ZERO and distance <= _SIGHT_RADIUS:
 			continue
 		var relative: Vector2 = site.at - _position
 		if relative.length() <= _SIGHT_RADIUS:
-			(
-				sightings
-				. append(
-					{
-						"name": site.name,
-						"pos": estimated + relative.snapped(Vector2(0.1, 0.1)),
-						"port": site.type == "port",
-						"type": site.type,
-					}
-				)
-			)
+			observed[site.name] = site.name + _range_hint(relative, false)
+
+
+func _lookout(observed: Dictionary) -> void:
+	sightings.clear()
+	var nearest: String = _landmark().get("name", "")
+	# On short departures the harbour may still be in view. A longer outward
+	# leg should not report the point of departure as a new discovery.
+	if nearest == "白帆港":
+		observed[nearest] = nearest + _range_hint(-_position, false)
+	for site in _land:
+		if not observed.has(site.name):
+			continue
+		var passed: bool = site.name != nearest and _position.distance_to(site.at) > _SIGHT_RADIUS
+		var report := {
+			"name": site.name,
+			"type": site.type,
+			"port": site.type == "port",
+			"clue": ("途中见" if passed else "") + observed[site.name],
+		}
+		if site.name == nearest:
+			sightings.push_front(report)
+		else:
+			sightings.append(report)
 
 
 # In axial coordinates (q, r) the center is (q + r/2, r * sqrt(3)/2).
@@ -211,12 +329,15 @@ func _cross(delta: Vector2, event: Dictionary) -> void:
 	for i in range(1, cuts.size()):
 		if cuts[i] - cuts[i - 1] < 0.000001:
 			continue
-		var cell := _hex_at(_position + delta * (cuts[i] + cuts[i - 1]) * 0.5)
+		var sample := _position + delta * (cuts[i] + cuts[i - 1]) * 0.5
+		var cell := _hex_at(sample)
 		if cell != _cell:
 			_cell = cell
 			# Only the most consequential encounter is dealt for this card turn.
 			var rolled := _roll(_region(cell))
-			if _PRIORITY.find(rolled) > _PRIORITY.find(event.type):
+			# Keep the same roll sequence beyond the island. The pilot protects
+			# crossings inside the old channel from open-water encounters.
+			if not _river(sample) and _PRIORITY.find(rolled) > _PRIORITY.find(event.type):
 				event.type = rolled
 	_position += delta
 
@@ -225,16 +346,19 @@ func _cross(delta: Vector2, event: Dictionary) -> void:
 static func _region(cell: Vector2i) -> Dictionary:
 	var geography := RandomNumberGenerator.new()
 	geography.seed = hash("sea/%d/%d" % [cell.x, cell.y])
-	var lane := cell.y in [0, 1] and cell.x >= -1 and cell.x <= 6
-	var flow := Vector2(-0.015, geography.randf_range(0.07, 0.105))
+	var cell_center := Vector2(cell.x + cell.y * 0.5, cell.y * _H)
+	var danger := Atlas.danger(Atlas.page(cell_center))
+	var lane := cell.y in [0, 1] and absi(cell.x) <= 7
+	var flow := Vector2(-0.015, geography.randf_range(0.045, 0.075))
 	if not lane:
 		var angle := geography.randf_range(-0.65, 0.65) + (PI if cell.y < 0 else 0.0)
-		flow = Vector2.from_angle(angle) * geography.randf_range(0.19, 0.32)
+		var current := geography.randf_range(0.08, 0.13) + 0.09 * danger
+		flow = Vector2.from_angle(angle) * current
 	return {
 		"flow": flow,
-		"storm": geography.randf_range(0.03, 0.09 if lane else 0.27),
-		"pirate": geography.randf_range(0.05, 0.13 if lane else 0.24),
-		"beast": 0.02 if lane else 0.12,
+		"storm": geography.randf_range(0.025, 0.065) + 0.06 * danger,
+		"pirate": geography.randf_range(0.03, 0.075) + 0.045 * danger,
+		"beast": 0.015 + 0.05 * danger,
 	}
 
 

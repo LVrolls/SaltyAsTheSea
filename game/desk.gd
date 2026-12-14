@@ -16,6 +16,7 @@ const LEAN := Vector3(212, 1080, 410)
 const PLANE := Plane(Vector3.UP, ORIGIN.y)
 var scenery := preload("res://game/scenery.gd").new()
 var boat: Node3D
+var counters := preload("res://game/pins.gd").new()
 var viewport: SubViewport
 var camera := Camera3D.new()
 var focused := false
@@ -85,8 +86,8 @@ func build(ink: Node2D) -> void:
 	viewport.add_child(ink)
 	_chart_surface()
 	boat = Ship.new()
-	boat.scale = Vector3.ONE * 1.48
 	add_child(boat)
+	add_child(counters)
 
 
 func _chart_surface() -> void:
@@ -240,10 +241,35 @@ func sailing_pose(strength: float, elapsed: float, turn: float) -> void:
 	focused = false
 	_lean = 0.
 	var lift := strength
-	camera.position = EYE + Vector3(16 * sin(elapsed * 2.0), 42 + 8 * sin(elapsed * 4.1), -260) * lift
+	camera.position = (
+		EYE + Vector3(16 * sin(elapsed * 2.0), 42 + 8 * sin(elapsed * 4.1), -260) * lift
+	)
 	camera.rotation_degrees = Vector3(
 		-22. + (11.5 + .34 * sin(elapsed * 3.1)) * lift,
 		turn * 3.0 * lift,
 		(.65 * sin(elapsed * 2.8) + turn * .6) * lift
 	)
 	camera.fov = 65. - 11. * lift
+
+
+func piece_hit(pointer: Vector2, base: Vector2, height: float, radius: float) -> bool:
+	var view := camera.to_local(_on_table(base) + Vector3.UP * height)
+	var top := VIEW * .5 + Vector2(view.x, -view.y) * _focal_length() / -view.z
+	var closest := Geometry2D.get_closest_point_to_segment(pointer, screen_for(base), top)
+	return closest.distance_to(pointer) <= radius * _focal_length() / -view.z
+
+
+func arrange(sheet, drag_index := -1, drag_pos := Vector2.ZERO) -> void:
+	var entries := []
+	for i in sheet.pins.size():
+		var pin: Dictionary = sheet.pins[i]
+		var pos: Vector2 = drag_pos if drag_index == i else pin.pos
+		if sheet.contains(pos):
+			entries.append({"at": _on_table(sheet.pixel(pos)), "kind": pin.kind})
+	counters.sync(entries)
+	var marker: Vector2 = drag_pos if drag_index == -2 else sheet.marker
+	boat.visible = sheet.contains(marker)
+	if boat.visible:
+		# Let the village and lock remain readable on the overview during lessons.
+		boat.scale = Vector3.ONE * (0.97 if sheet.tutorial >= 0 and not sheet.zoomed else 1.48)
+		place(sheet.pixel(marker), false)

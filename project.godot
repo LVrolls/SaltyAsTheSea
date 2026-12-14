@@ -8,7 +8,7 @@ config/name_localized={
 }
 config/use_custom_user_dir=true
 config/custom_user_dir_name="SaltyAsTheSeaChart"
-config/version="0.3.0"
+config/version="0.4.0"
 run/main_scene="res://table.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 boot_splash/bg_color=Color(0.045, 0.12, 0.14, 1)

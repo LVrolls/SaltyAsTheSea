@@ -21,7 +21,7 @@ const EVENTS := {
 }
 # Titles, illustrations, action point costs and rules for individual cards.
 const DEFINITIONS := {
-	"survey": ["测绘", "compass", 1, "晴天测纬 · 沿岸测经"],
+	"survey": ["测绘", "compass", 1, "观测方位 · 采集地标"],
 	"scout": ["侦查", "sail", 1, "成功得 2 货物"],
 	"trade": ["交易", "crate", 1, "成功得 3 货物"],
 	"board": ["跳帮", "anchor", 1, "成功得 4 货物\n失败船体 −1"],
@@ -39,6 +39,7 @@ const DEFINITIONS := {
 	"journal": ["船长手记", "compass", 0, "常驻成功率 +10%\n用后本回合必成"],
 }
 
+var large_hull := false
 var phase := "port"
 var turn := 0
 var hull := 6
@@ -320,11 +321,11 @@ func home() -> bool:
 
 func _reset_ship() -> void:
 	var ship: Dictionary = CREWS[build_id]
-	max_hull = ship.hull
-	max_food = ship.food + (2 if sponsored else 0)
+	max_hull = ship.hull + (2 if large_hull else 0)
+	max_food = ship.food + (2 if large_hull else 0) + (2 if sponsored else 0)
 	hull = max_hull
 	food = max_food
-	capacity = ship.capacity + level * 2
+	capacity = ship.capacity + level * 2 + (4 if large_hull else 0)
 	oars = ship.oars + level
 
 
@@ -367,3 +368,15 @@ func restore(data: Dictionary) -> bool:
 	runs = int(data.runs)
 	_reset_ship()
 	return true
+
+
+func improve_hull() -> void:
+	if large_hull:
+		return
+	large_hull = true
+	max_hull += 2
+	max_food += 2
+	hull += 2
+	food += 2
+	capacity += 4
+	_update_rates()

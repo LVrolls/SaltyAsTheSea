@@ -25,7 +25,11 @@ const PAPER := Color("f2dfb7")
 const DIM := Color("a8bcb2")
 const CREW := ["天文学者", "商人", "探险家"]
 const SKILL := ["观星测绘 · 每回合可用", "沿途交易 · 大货舱", "跳帮夺货 · 加固船体"]
-const TOOLS := ["点选航点", "手绘航线", "墨笔", "题注", "撤销", "清航线", "擦除"]
+const TOOLS := ["定向", "画航线", "墨笔", "题注", "撤销", "清线", "擦除", "摆船", "旗", "锚", "礁"]
+const FACES := ["fisher", "pilot", "wright", "keeper"]
+const Atlas = preload("res://game/atlas.gd")
+const Story = preload("res://game/story.gd")
+var faces := []
 const HEADINGS := ["东", "东南", "南", "西南", "西", "西北", "北", "东北"]
 var g
 var v
@@ -41,6 +45,9 @@ var _cruise_hint := false
 func build(controller) -> void:
 	g = controller
 	v = g.v
+	for face in FACES:
+		var path := "res://art/portraits/%s.svg" % face
+		faces.append(load(path) if ResourceLoader.exists(path) else EMBLEM)
 	size = Vector2(1600, 1000)
 	mouse_filter = MOUSE_FILTER_IGNORE
 	focus_text = LineEdit.new()
@@ -205,7 +212,9 @@ func _draw() -> void:
 		return
 	if g.hidden_ui or g.desk.inspecting:
 		return
-	if g.desk.focused:
+	if g.story.inland():
+		_river()
+	elif g.desk.focused:
 		_chart_view()
 	else:
 		_captain()
@@ -236,10 +245,10 @@ func _travel_view() -> void:
 	draw_circle(center, 2.5, INK)
 
 	var heading: String = HEADINGS[posmod(roundi(g.travel_heading / (PI / 4.0)), 8)]
-	var label := ("连航" if g.cruising else "航行") + " · " + heading
+	var label := ("快航" if g.cruising else "航行") + " · " + heading
 	_type(x + 72, y + 33, label, 19, GOLD, 106, 0, true)
 	_type(x + 182, y + 33, "已航 %.2f 海里" % g.travel_miles, 16, DIM, 124)
-	_type(x + 310, y + 33, "距航点 %.2f 海里" % g.travel_target, 16, WHITE, 140, 2)
+	_type(x + 310, y + 33, "余程 %.2f 海里" % g.travel_target, 16, WHITE, 140, 2)
 	var start := Vector2(x + 72, y + 51)
 	var end := Vector2(x + 450, y + 51)
 	var marker := start.lerp(end, clampf(g.travel_progress, 0.0, 1.0))
@@ -248,20 +257,83 @@ func _travel_view() -> void:
 	_diamond(marker, 5, GOLD)
 	_button("skip", Rect2(x + 470, y + 15, 128, 42), "跳过本段  空格", true, "quiet", 16)
 	if g.cruising:
-		_button("stop", Rect2(x + 607, y + 15, 141, 42), "本段后停船  Esc", true, "plain", 16)
+		_button("stop", Rect2(x + 607, y + 15, 141, 42), "恢复常速  Esc", true, "plain", 16)
+
+
+func _face(i: int, r: Rect2) -> void:
+	_box(r.grow(4), INK, EDGE, 4, 2)
+	draw_texture_rect(faces[i], r, false)
+	draw_rect(r, Color("f2d395"), false, 1.)
+
+
+func _river() -> void:
+	var chapter: int = g.story.river
+	var who := 1 if chapter == 3 else 0
+	var briefing: bool = not g.story.briefed or chapter == 3
+	var planned: bool = not g.chart.route.is_empty()
+	var verb: String = (
+		("与%s交谈" % Story.PEOPLE[who]) if briefing else ("顺流出发" if planned else "俯身看图")
+	)
+	var target: String = Story.STOPS[mini(3, chapter + 1)]
+	var tagline: String = ["纪伯指了指海图上画好的那片河口。", "柳堤下，鱼群正在抢水。", "前方的水闸已经打开。", "阿澜把一把铜钥匙放在桌角。"][chapter]
+	if g.desk.focused:
+		_box(Rect2(0, 0, 1600, 86), INK, GOLD, 0)
+		_type(47, 55, "陆地篇    /    " + Story.STOPS[chapter], 27, WHITE, 500, 0, true)
+		_button(
+			"estuary",
+			Rect2(949, 20, 261, 45),
+			"白帆海  /  看全图" if g.chart.zoomed else "白帆海  /  放大河口",
+			true,
+			"paper",
+			18
+		)
+		_button("help", Rect2(1224, 20, 155, 45), "航海手册", true, "quiet")
+		_button("view", Rect2(1394, 20, 171, 45), "回到座位  Tab", true, "chosen", 17)
+		_box(Rect2(1171, 112, 394, 834), Color("0b2429fa"), GOLD, 10, 2)
+		_face(who, Rect2(1236, 155, 264, 264))
+		_tag(475, Story.PEOPLE[who] + "  ·  " + Story.JOBS[who])
+		_line(1203, 505, 325)
+		_type(1204, 562, Story.LESSONS[chapter][0], 28, WHITE, 333, 0, true)
+		_wrap(1204, 618, g.message if not briefing else tagline, 21, FOAM, 330)
+		if not briefing and not planned:
+			_button("talk", Rect2(1204, 806, 328, 68), "再听一次", true, "chosen")
+		else:
+			_button("river", Rect2(1204, 806, 328, 68), verb, true, "action", 24)
+		_center(
+			Rect2(1200, 885, 335, 34), "航向  /  " + target if chapter < 3 else "换船  ·  出海", 17, DIM
+		)
+		_box(Rect2(49, 793, 1091, 148), Color("0b2429f0"), EDGE)
+		_type(83, 849, "0%d    %s" % [chapter + 1, Story.STOPS[chapter]], 29, GOLD, 329, 0, true)
+		_type(83, 900, g.lesson_help(), 22, WHITE, 800)
+		if chapter < 3:
+			_button("tool4", Rect2(924, 833, 179, 61), "撤销  ·  右键", true, "quiet", 17)
+		return
+	_box(Rect2(24, 23, 288, 69), Color("0b2026ed"), EDGE, 6)
+	draw_texture_rect(EMBLEM, Rect2(37, 30, 55, 55), false)
+	_type(106, 54, Story.STOPS[chapter], 24, WHITE, 187, 0, true)
+	_type(106, 79, "白帆海    /    芦叶舟", 16, GOLD, 193)
+	_utilities()
+	_box(Rect2(210, 858, 1180, 125), Color("0c2228f7"), GOLD, 8, 2)
+	_face(who, Rect2(230, 872, 96, 96))
+	_type(358, 907, Story.PEOPLE[who], 26, GOLD, 150, 0, true)
+	_type(463, 904, Story.LESSONS[chapter][0], 18, DIM, 484)
+	_type(358, 951, tagline if briefing else g.message, 22, WHITE, 725)
+	_button("river", Rect2(1102, 883, 262, 74), verb, true, "action", 24)
+
+
+func _utilities() -> void:
+	_button("help", Rect2(1328, 25, 130, 44), "航海手册", true, "quiet", 17)
+	_button(
+		"sound", Rect2(1468, 25, 107, 44), "声音 " + ("开" if g.audio_on else "关"), true, "quiet", 17
+	)
 
 
 func _move_buttons(r: Rect2) -> void:
-	var enabled: bool = v.can_move() and not g.nav.route.is_empty()
-	var button_size := Vector2((r.size.x - 10) * 0.5, r.size.y)
-	_cruise_area = Rect2(r.end - button_size, button_size)
-	_button("step", Rect2(r.position, button_size), "航行一步", enabled, "action", 20)
-	_button("cruise", _cruise_area, "驶向航点  F", enabled, "chosen", 18)
-	if _cruise_hint and g.modal == "":
-		var tip := Rect2(r.position.x, r.position.y - 53, r.size.x, 44)
-		_box(tip, Color("0a1d21fa"), GOLD)
-		_center(tip, "快速通过平静回合，照扣补给，遇事停船", 16, WHITE)
-		_diamond(Vector2(_cruise_area.get_center().x, tip.end.y), 4, GOLD)
+	var enabled: bool = g.can_sail()
+	var w := (r.size.x - 10) * .5
+	_cruise_area = Rect2(r.position.x + w + 10, r.position.y, w, r.size.y)
+	_button("step", Rect2(r.position, Vector2(w, r.size.y)), "航 行", enabled, "action", 20)
+	_button("cruise", _cruise_area, "加速航行  F", enabled, "chosen", 18)
 
 
 func _chart_view() -> void:
@@ -290,12 +362,17 @@ func _captain() -> void:
 	var title: String = "白帆港" if v.phase == "port" else g.location_label()
 	_type(104, 53, title, 22, WHITE, 170, 0, true)
 	var nth: int = v.runs + 1 if v.phase == "port" else v.runs
-	var subtitle := "第 %02d 航次" % nth
+	var subtitle: String = Story.HULLS[g.story.ship] + "  /  航次 %02d" % nth
 	if v.phase == "sailing":
-		subtitle += "   /   第 %02d 回合" % v.turn
+		subtitle += " · %02d 回合" % v.turn
 	_type(104, 76, subtitle, 15, GOLD, 180)
 	_button("help", Rect2(1328, 25, 130, 44), "航海手册", true, "quiet", 17)
-	_button("sound", Rect2(1468, 25, 107, 44), "声音 " + ("开" if g.audio_on else "关"), true, "quiet", 17)
+	_button(
+		"sound", Rect2(1468, 25, 107, 44), "声音 " + ("开" if g.audio_on else "关"), true, "quiet", 17
+	)
+	_button("people", Rect2(317, 25, 116, 44), "人物", true, "quiet", 17)
+	_button("journal", Rect2(442, 25, 128, 44), "日志  J", true, "quiet", 17)
+	_button("atlas", Rect2(580, 25, 132, 44), "图册  M", true, "quiet", 17)
 	if v.phase == "sailing":
 		_box(Rect2(442, 446, 716, 46), Color("0b1c20e8"), Color("ae865edd"))
 		var stats := [
@@ -316,7 +393,7 @@ func _captain() -> void:
 		_type(
 			47,
 			929,
-			"第 %d 级船    /    %s    /    %d 银币" % [v.level, CREW[g.crew], v.coins],
+			"改装 %d 级    /    %s    /    %d 银币" % [v.level, CREW[g.crew], v.coins],
 			18,
 			GOLD,
 			427,
@@ -327,8 +404,8 @@ func _captain() -> void:
 		_button("view", Rect2(622, 904, 356, 71), "俯身规划航线", true, "action", 25)
 		_box(Rect2(1110, 897, 460, 79), Color("0d2022e8"), Color("946438"))
 		if g.chart.route.is_empty():
-			_type(1130, 929, "引水员的口信", 19, GOLD, 408, 0, true)
-			_type(1130, 958, "灯塔港在正东六海里。点选航点或俯身画线。", 17, WHITE, 415)
+			_type(1130, 929, "边海来信" if g.story.licensed else "失落的海图", 19, GOLD, 408, 0, true)
+			_type(1130, 958, g.story.objective(), 17, WHITE, 415)
 		else:
 			_type(1130, 928, "航线 %.1f 海里" % g.remaining(), 18, GOLD, 215, 0, true)
 			_type(1130, 958, "商会补给 +2" if g.bonus() else "俯身可招募、接委托", 16, WHITE, 210)
@@ -350,32 +427,28 @@ func _live_hand() -> void:
 	for i in v.cards.size():
 		if v.can_play(i):
 			hits["card%d" % i] = g.hand.card_rect(i)
-	_box(Rect2(21, 798, 358, 180), Color("0a2024ef"), EDGE)
-	_type(42, 835, v.event_title, 23, GOLD, 313, 0, true)
-	_wrap(42, 868, v.event_text, 17, WHITE, 320)
-	_wrap(42, 934, g.nav.hint, 17, FOAM, 320)
-	_box(Rect2(1224, 798, 355, 180), Color("0a2024ef"), EDGE)
+	_box(Rect2(21, 772, 358, 209), Color("0a2024f5"), EDGE)
+	_type(42, 808, v.event_title, 22, GOLD, 316, 0, true)
+	_wrap(42, 842, g.nav.hint, 17, WHITE, 316)
+	_wrap(42, 917, g.story.sight if g.story.sight != "" else v.event_text, 17, FOAM, 315)
+	_box(Rect2(1224, 772, 355, 209), Color("0a2024f5"), EDGE)
 	var hint: String = g.message
-	if g.nav.port == "" and g.nav.route.is_empty():
-		hint = "未靠港。试着测绘，再点选新航点。"
-	elif v.ap == 2 and v.turn == 1:
-		hint = "先打出一张消耗行动点的牌，然后航行。"
-	if not _cruise_hint or g.nav.port != "":
-		_wrap(1240, 831, hint, 17, WHITE, 323)
-	_button("view", Rect2(1240, 921, 150, 40), "俯身看图", true, "quiet", 17)
+	if g.story.pending:
+		hint = "红叉仅是目标。看过线索，点图摆船。"
+	elif not g.nav.route.is_empty() and v.ap == 2:
+		hint = "先用一张消耗行动点的牌，再航行。"
+	elif g.nav.route.is_empty():
+		hint = "在纸上选一个目标，或俯身画航线。"
+	_wrap(1240, 810, hint, 17, WHITE, 323)
 	if g.nav.port != "":
-		_button("dock", Rect2(1240, 858, 322, 55), "靠港卸货", true, "action", 21)
-		_button(
-			"step",
-			Rect2(1401, 921, 161, 40),
-			"继续航行",
-			v.can_move() and not g.nav.route.is_empty(),
-			"quiet",
-			16
-		)
+		_button("dock", Rect2(1240, 859, 322, 54), "靠港卸货", true, "action", 21)
+		_button("step", Rect2(1401, 924, 161, 41), "继续航行", g.can_sail(), "quiet", 16)
 	else:
-		_move_buttons(Rect2(1240, 858, 322, 55))
-		_button("retire", Rect2(1401, 921, 161, 40), "放弃本轮", true, "quiet", 16)
+		_move_buttons(Rect2(1240, 859, 322, 54))
+		_button("retire", Rect2(1401, 924, 161, 41), "结束本轮", true, "quiet", 16)
+	_button(
+		"view", Rect2(1240, 924, 150, 41), "俯身摆船" if g.story.pending else "俯身看图", true, "chosen", 17
+	)
 
 
 func _header() -> void:
@@ -386,12 +459,20 @@ func _header() -> void:
 	_type(105, 70, "S A L T Y   A S   T H E   S E A", 12, GOLD, 205)
 	var planning: bool = v.phase == "port"
 	var base: Dictionary = v.CREWS[g.crew]
+	var extra := 2 if v.large_hull else 0
 	var stats := [
-		["船体", str(base.hull) if planning else "%s / %s" % [v.hull, v.max_hull]],
-		["补给", str(base.food + g.bonus()) if planning else "%s / %s" % [v.food, v.max_food]],
+		["船体", str(base.hull + extra) if planning else "%s / %s" % [v.hull, v.max_hull]],
+		[
+			"补给",
+			str(base.food + g.bonus() + extra) if planning else "%s / %s" % [v.food, v.max_food]
+		],
 		[
 			"货物",
-			"0 / %d" % (base.capacity + 2 * v.level) if planning else "%s / %s" % [v.loot, v.capacity]
+			(
+				"0 / %d" % (base.capacity + 2 * v.level + extra * 2)
+				if planning
+				else "%s / %s" % [v.loot, v.capacity]
+			)
 		],
 		["船桨", str(base.oars + v.level) if planning else str(v.oars)],
 		["银币", str(v.coins)]
@@ -409,16 +490,48 @@ func _header() -> void:
 
 
 func _tools() -> void:
-	_box(Rect2(41, 96, 1110, 62), Color("102d36eb"), EDGE)
-	var x := 51
-	for i in [0, 1, 2, 3, 6, 4, 5]:
-		var w := 104 if i < 2 else (87 if i == 5 else 70)
-		_button(
-			"tool%d" % i, Rect2(x, 106, w, 42), TOOLS[i], true, "chosen" if g.tool == i else "paper", 18
+	_box(Rect2(32, 101, 1119, 59), Color("102d36f7"), EDGE)
+	var x := 43
+	for i in [0, 1, 7, 8, 9, 10, 2, 3, 6, 4, 5]:
+		var w := 92 if i == 1 else (53 if i >= 8 else 69)
+		var enabled: bool = (
+			(i != 7 or v.phase == "sailing")
+			and (i not in [0, 1] or (not g.story.pending and v.phase in ["port", "sailing"]))
 		)
-		x += w + 8
-	_type(720, 134, "航线  %.1f 海里" % g.remaining(), 18, WHITE, 197, 0, true)
-	_button("view", Rect2(933, 106, 202, 42), "回到座位   Tab", true, "chosen", 17)
+		_button(
+			"tool%d" % i,
+			Rect2(x, 110, w, 41),
+			TOOLS[i],
+			enabled,
+			"chosen" if g.tool == i else "paper",
+			18
+		)
+		x += w + 6
+	_button("view", Rect2(971, 110, 165, 41), "回到座位  Tab", true, "chosen", 17)
+	_type(
+		x, 137, "%.2f  /  %s 里" % [g.remaining(), g.chart.range_limit], 16, GOLD, 966 - x, 1, true
+	)
+	_box(Rect2(36, 687, 1115, 47), Color("0b2429fa"), EDGE, 6)
+	var name: String = Atlas.title(g.chart.page)
+	if g.chart.zoomed:
+		name += " · 河口"
+	elif g.chart.official and g.chart.page == Vector2i.ZERO:
+		name += " · 正本"
+	_button("atlas", Rect2(45, 692, 217, 37), "图册   /   " + name, true, "chosen", 17)
+	_button("journal", Rect2(271, 692, 106, 37), "日志  J", true, "quiet", 16)
+	_button("people", Rect2(386, 692, 105, 37), "人物", true, "quiet", 16)
+	if g.chart.zoomed:
+		_button("estuary", Rect2(955, 692, 184, 37), "返回白帆海全图", true, "paper", 16)
+	elif not g.chart.contains(g.chart.marker):
+		_button("find", Rect2(955, 692, 184, 37), "回到船棋所在页", true, "paper", 16)
+	_type(
+		508,
+		717,
+		g.story.objective(),
+		17,
+		GOLD,
+		436 if g.chart.zoomed or not g.chart.contains(g.chart.marker) else 610
+	)
 
 
 func _tag(y: int, caption: String) -> void:
@@ -433,27 +546,30 @@ func _postcard() -> void:
 
 func _planning() -> void:
 	_postcard()
-	_type(1200, 377, "航行计划", 35, WHITE, 205, 0, true)
-	_type(1401, 373, "第 %02d 航次" % (v.runs + 1), 18, GOLD, 134, 2)
-	_tag(425, "白帆港  ·  引水员的口信")
-	_wrap(1202, 462, "“灯塔港就在正东六海里。\n留心横流，别忘了看星星。”", 20, WHITE, 330)
-	_button("light", Rect2(1200, 512, 337, 48), "将灯塔港加入航线", not g.ends_at_light(), "chosen")
-	_line(1202, 584, 333)
-	_tag(623, "商会赞助")
-	_type(1200, 658, "以灯塔港为终点，出港补给 +2", 19, WHITE, 337)
+	_type(1200, 378, "航行计划", 34, WHITE, 209, 0, true)
+	_type(1398, 375, Story.HULLS[g.story.ship], 20, GOLD, 134, 2)
+	_tag(431, "领航员  ·  阿澜")
+	_wrap(1202, 472, "拾贝滩在正东三海里。再往东三海里，就能看见灯塔。", 19, WHITE, 330)
+	_button("npc1", Rect2(1200, 536, 337, 46), "与领航员交谈", true, "quiet", 17)
+	_line(1202, 606, 333)
+	_tag(646, "东行委托  ·  商会赞助")
+	_type(1200, 681, "首段向东至少 1.5 里，偏差 ≤ 0.65 里", 17, WHITE, 339)
 	var offer := (
-		"接受委托" if not g.sponsor else ("已接受  ·  补给 +2" if g.ends_at_light() else "已接受  ·  等待规划至灯塔港")
+		"接受委托" if not g.sponsor else ("已接受   ·   补给 +2" if g.bonus() else "已接受   ·   航向尚未符合")
 	)
-	_button("sponsor", Rect2(1200, 682, 337, 45), offer, true, "chosen" if g.sponsor else "quiet", 17)
-	_line(1202, 751, 333)
-	_wrap(1201, 788, g.message, 18, FOAM, 335)
-	_button("begin", Rect2(1199, 852, 339, 77), "扬 帆 出 港", not g.chart.route.is_empty(), "action", 26)
+	_button(
+		"sponsor", Rect2(1200, 702, 337, 45), offer, true, "chosen" if g.sponsor else "quiet", 17
+	)
+	_wrap(1201, 789, g.message, 18, FOAM, 336)
+	_button(
+		"begin", Rect2(1199, 850, 339, 77), "扬 帆 出 港", not g.chart.route.is_empty(), "action", 26
+	)
 
 
 func _crews() -> void:
 	_box(Rect2(35, 744, 1120, 224), Color("102d36f7"), EDGE, 8)
 	_type(56, 781, "招募船员", 22, GOLD, 127, 0, true)
-	_type(192, 780, "三选一  ·  基础手牌与船型随之改变", 17, DIM, 470)
+	_type(192, 780, "三选一  ·  基础手牌与物资随之改变", 17, DIM, 470)
 	var title := "改装 %d 级   /   花 %d 银币升级" % [v.level, v.upgrade_cost()] if v.level < 3 else "船只已满级"
 	_button(
 		"upgrade",
@@ -484,7 +600,13 @@ func _crews() -> void:
 		_type(
 			x + 144,
 			919,
-			"船体 %d  /  补给 %d" % [v.CREWS[i].hull, v.CREWS[i].food],
+			(
+				"船体 %d  /  补给 %d"
+				% [
+					v.CREWS[i].hull + (2 if v.large_hull else 0),
+					v.CREWS[i].food + (2 if v.large_hull else 0)
+				]
+			),
 			15,
 			RED if selected else FOAM,
 			199
@@ -495,42 +617,37 @@ func _crews() -> void:
 
 
 func _sailing() -> void:
-	_tag(169, "第 %02d 回合    /    %s" % [v.turn, g.location_label()])
-	_type(1200, 234, v.event_title, 34, WHITE, 334, 0, true)
-	_wrap(1200, 279, v.event_text, 20, WHITE, 334)
-	_line(1200, 348, 336)
-	_tag(390, "瞭望记录")
-	_wrap(1200, 430, g.nav.hint, 19, WHITE, 333)
-	_tag(531, "行动记录")
-	_wrap(1200, 572, g.message, 19, FOAM, 333)
-	_line(1200, 646, 336)
-	_type(1200, 693, "行动点", 21, WHITE, 110, 0, true)
+	_tag(167, "第 %02d 回合    /    %s" % [v.turn, g.location_label()])
+	_type(1200, 223, v.event_title, 32, WHITE, 334, 0, true)
+	_wrap(1200, 265, v.event_text, 18, WHITE, 334)
+	_line(1200, 324, 336)
+	_tag(367, "水流与岸影")
+	_wrap(1200, 405, g.nav.hint, 19, WHITE, 333)
+	_wrap(1200, 484, g.story.sight if g.story.sight != "" else "打出测绘牌，取得更多辨位线索。", 18, FOAM, 334)
+	_line(1200, 552, 336)
+	_tag(591, "行动记录")
+	_wrap(1200, 631, g.message, 18, WHITE, 335)
+	_type(1200, 711, CREW[g.crew], 19, DIM, 121, 0, true)
+	_type(1350, 711, "行动点", 18, WHITE, 78)
 	for i in 2:
-		_diamond(Vector2(1310 + i * 32, 685), 11, GOLD if i < v.ap else Color("4d6660"))
-	_type(1380, 692, "%s / 2" % v.ap, 20, GOLD, 150, 2)
-	_type(1200, 739, CREW[g.crew] + "  ·  " + ("晴朗" if g.nav.weather_clear else "阴云遮蔽"), 18, DIM, 334)
-	var advice := "请先打出一张消耗行动点的牌"
+		_diamond(Vector2(1471 + i * 35, 703), 11, GOLD if i < v.ap else Color("4d6660"))
+	var advice := "打出一张消耗行动点的牌才能航行。"
 	if g.nav.port != "":
-		advice = "卸货将结束航次，1 货物兑 1 银币"
+		advice = "已靠港。卸货结算，或摆船后继续。"
+	elif g.story.pending:
+		advice = "请推测位置，再点图摆船。红叉仅指上次的目标。" if g.tool == 7 else "记好线索后，选上方「摆船」，点图放下船棋。"
 	elif g.nav.route.is_empty():
-		advice = "航线已尽，尚未靠港。可先测绘，再点选新航点。"
+		advice = "以船棋为起点，在虚线圈内选目标。"
 	elif v.can_move():
-		advice = "结束回合，沿航线前进并消耗 1 补给"
-	if not _cruise_hint or g.nav.port != "":
-		_wrap(1200, 783, advice, 18, GOLD, 336)
+		advice = "航行消耗一份补给。加速只缩短航行动画。"
+	_wrap(1200, 765, advice, 18, GOLD, 336)
 	if g.nav.port != "":
-		_button("dock", Rect2(1200, 830, 336, 60), "靠 港 卸 货", true, "action", 24)
-		_button(
-			"step",
-			Rect2(1200, 901, 336, 39),
-			"继续航行",
-			v.can_move() and not g.nav.route.is_empty(),
-			"quiet",
-			17
-		)
+		_button("dock", Rect2(1200, 826, 336, 55), "靠 港 卸 货", true, "action", 23)
+		_button("step", Rect2(1200, 897, 164, 42), "继续航行", g.can_sail(), "quiet", 17)
+		_button("retire", Rect2(1375, 897, 161, 42), "放弃本轮", true, "quiet", 16)
 	else:
-		_move_buttons(Rect2(1200, 833, 336, 65))
-		_button("retire", Rect2(1200, 910, 336, 32), "放弃本轮", true, "quiet", 15)
+		_move_buttons(Rect2(1200, 826, 336, 65))
+		_button("retire", Rect2(1200, 905, 336, 37), "放弃本轮", true, "quiet", 16)
 
 
 func _cards() -> void:
@@ -579,9 +696,11 @@ func _settle() -> void:
 	_type(1200, 393, "平安靠岸" if v.phase == "banked" else "航行失利", 34, WHITE, 334, 0, true)
 	_wrap(1200, 448, v.note, 21, GOLD, 334)
 	_tag(560, "本轮航行")
-	_type(1200, 606, "%.1f 海里    /    %d 回合" % [g.nav.distance, maxi(1, v.turn - 1)], 20, WHITE, 334)
+	_type(
+		1200, 606, "%.1f 海里    /    %d 回合" % [g.nav.distance, maxi(1, v.turn - 1)], 20, WHITE, 334
+	)
 	_type(1200, 657, "银币  +%d    /    现有 %d" % ([v.last_gain, v.coins]), 20, WHITE, 334)
-	_wrap(1200, 730, "海图、题注与发现的地标都已保留。下轮从白帆港重新规划。", 18, FOAM, 333)
+	_wrap(1200, 730, "手绘海图、题注与棋子都已保留。下轮从白帆港重新规划。", 18, FOAM, 333)
 	_button("home", Rect2(1200, 850, 337, 76), "回 到 白 帆 港", true, "action", 23)
 	_box(Rect2(35, 744, 1120, 224), INK, EDGE)
 	_type(75, 817, "航海札记", 28, GOLD, 680, 0, true)
@@ -590,37 +709,245 @@ func _settle() -> void:
 
 
 func _modal() -> void:
-	draw_rect(Rect2(0, 0, 1600, 1000), Color("061319ba"))
+	draw_rect(Rect2(0, 0, 1600, 1000), Color("061319ac"))
 	hits.clear()
-	if g.modal == "help":
-		_box(Rect2(355, 174, 890, 652), INK, GOLD, 9, 2)
-		_type(408, 248, "航海手册", 34, GOLD, 600, 0, true)
-		var tips := [
-			["航线", "点选或拖画航线，Shift + 单击插入下一航点。首航可去灯塔港，领商会赞助。"],
-			["纸笔", "墨笔和题注跨局保留。右键撤销，清航线只擦除未走的路线。"],
-			["船标", "它显示推算位置。洋流会使船偏航，明显地标进入视野后会自动记下。"],
-			["测绘", "晴天测纬，沿岸测经。校正船标后，船会重新朝下一个航点驶去。"],
-			["出牌", "每回合有 2 点。基础牌会冷却，机缘牌每回合换新，港口牌每轮补发。"],
-			["连航", "按 F 驶向航点，逐回合扣补给，遇事停船。空格跳过本段动画，Esc 在本段后停船。"],
-			["成长", "船长手记可保留常驻增益，或本轮消耗。银币可升级船舱、船桨与港口。"],
-			["撤离", "进入港口后卸货换钱。船体归零或在海上耗尽补给会失去本轮货物。"],
-			["视角", "右键拖动环顾。滚轮或 Tab 切换视角，H 隐藏界面。1 至 5 出牌，F11 全屏。"]
-		]
-		for i in tips.size():
-			_type(410, 304 + 48 * i, tips[i][0], 19, GOLD, 90, 0, true)
-			_type(502, 304 + 48 * i, tips[i][1], 19, WHITE, 694)
-		_button("back", Rect2(655, 731, 290, 60), "返回航海桌", true, "action", 21)
-	else:
-		_box(Rect2(508, 365, 584, 278), INK, GOLD, 9, 2)
-		var marking: bool = g.modal == "mark"
-		_type(564, 434, "给这里起个名字" if marking else "确定放弃本轮航行？", 27, GOLD, 468, 0, true)
-		if not marking:
-			_type(564, 498, "本轮货物将遗失，海图与已有银币保留。", 20, WHITE, 470)
-		_button("back", Rect2(565, 552, 220, 55), "取消")
-		_button(
-			"mark_ok" if marking else "confirm",
-			Rect2(812, 552, 220, 55),
-			"落笔" if marking else "放弃航行",
-			true,
-			"action"
+	match g.modal:
+		"talk":
+			_dialogue()
+		"people":
+			_panel("同行者", "见过的故人会写信，远海的船也能送达。")
+			for i in 4:
+				var pos := Vector2(343 + (i % 2) * 467, 337 + (i / 2) * 200)
+				var active: bool = i < 2 or not g.story.oceans.is_empty()
+				var r := Rect2(pos, Vector2(444, 178))
+				_box(r, SEA if active else Color("172e31"), EDGE if active else Color("45605b"))
+				if active:
+					_face(i, Rect2(pos + Vector2(18, 18), Vector2(142, 142)))
+					_type(pos.x + 182, pos.y + 49, Story.PEOPLE[i], 26, GOLD, 215, 0, true)
+					_type(pos.x + 182, pos.y + 85, Story.JOBS[i], 17, WHITE, 244)
+					var label: String = [
+						"请教",
+						"打听线索",
+						"船坞换船" if g.story.ship == 1 else "交谈",
+						"领取正本" if g.story.can_claim() else "星图馆"
+					][i]
+					_button(
+						"npc%d" % i,
+						Rect2(pos + Vector2(182, 106), Vector2(239, 50)),
+						label,
+						true,
+						"chosen"
+					)
+				else:
+					_center(r, "抵达外海后结识  ·  " + ["造船师", "守图人"][i - 2], 19, DIM)
+		"charter":
+			_panel("航约盖印  ·  九海相连", "第二章已完成   /   海图、船只与航海日志继续保留")
+			_face(3, Rect2(362, 364, 286, 286))
+			_type(695, 402, "星图馆  /  弥拉的回信", 25, GOLD, 502, 0, true)
+			_wrap(
+				695,
+				469,
+				"最后一艘引水船带回了你的港印。孩子们把整张海图拼在地板上，在你画过的每条航线上摆满了纸船。
+
+接下来的空白，留给你来填。",
+				22,
+				WHITE,
+				516
+			)
+			_button("atlas", Rect2(928, 687, 285, 50), "查看我的海图", true, "chosen")
+		"crossing", "chapter":
+			var second: bool = g.modal == "chapter"
+			_panel("第二章  ·  边海来信" if second else "外海  ·  两封信", g.story.objective())
+			_face(3, Rect2(362, 364, 286, 286))
+			_type(695, 405, "弥拉  /  星图馆", 25, GOLD, 498, 0, true)
+			var lines := "海图正本已交到你手里。打开图册，就能在正本与自己的手稿之间切换。四角海域传来了断粮的消息，送两份货去任一座边港，换取九海航约。东南的黑石港大约在母港东八里半、南五里。"
+			if not second:
+				lines = "你终于离开内海了。造船师鲁克愿用三份船货或四枚银币换给你一艘远洋船。\n\n我这里还存着一份白帆海正本。打开「人物」找我，看看换取它需要哪些凭据。"
+			_wrap(695, 462, lines, 21, WHITE, 533)
+			_button("people", Rect2(925, 687, 288, 50), "查看人物", true, "chosen")
+		"atlas":
+			_atlas()
+		"journal":
+			_panel("航海日志", g.story.objective())
+			var names: String = "、".join(g.story.samples)
+			_type(
+				349,
+				341,
+				"已测海岸   /   " + ("靠近白帆海地标，打出测绘牌" if names.is_empty() else names),
+				19,
+				FOAM,
+				903
+			)
+			for i in 6:
+				var n: int = g.log_page * 6 + i
+				if n >= g.story.logbook.size():
+					break
+				_line(349, 367 + 51 * i, 900, Color("506560"))
+				_type(353, 401 + 51 * i, g.story.logbook[n], 18, WHITE, 897)
+			_button("newer", Rect2(351, 691, 144, 43), "较新", g.log_page > 0, "quiet")
+			_button(
+				"older",
+				Rect2(510, 691, 144, 43),
+				"较早",
+				(g.log_page + 1) * 6 < g.story.logbook.size(),
+				"quiet"
+			)
+			_button("people", Rect2(1009, 691, 235, 43), "联系同行者", true, "chosen")
+		"help":
+			_panel("航海手册", "滚轮或 Tab 切换视角   /   右键拖动环顾   /   H 隐藏界面   /   F11 全屏")
+			var tips := [
+				["学徒", "先与纪伯交谈。点柳堤、拖画到水闸、用墨笔标浅滩，再到白帆港领船。"],
+				["规划", "选「定向」或「画航线」。从船棋起算，超出虚线圈的部分自动截掉。"],
+				["出航", "出港后每回合先出一张消耗行动点的牌。1–5 出牌，空格航行，F 加速。"],
+				["推断", "真实船位受水流影响。红叉只记目标，没看到陆地也是线索。J 查看日志。"],
+				["落子", "先点纸面摆船，再选目标。可拖动船棋改判，实际的船不会跟着棋子走。"],
+				["绘图", "墨笔、题注、旗、锚、礁跨局保留。右键撤销。擦除工具能收回棋子。"],
+				["跨页", "按 M 打开九图。航至页边可翻到相邻页，目标距船棋仍受航程限制。"],
+				["靠港", "卸货换银币。沉船或补给耗尽会丢失本轮货物，手稿、船和航历都保留。"],
+				["正本", "真正驶入外海后，打开「人物」找弥拉领任务，找鲁克换大船。"]
+			]
+			for i in tips.size():
+				_type(351, 341 + 46 * i, tips[i][0], 20, GOLD, 90, 0, true)
+				_type(441, 341 + 46 * i, tips[i][1], 19, WHITE, 799)
+		_:
+			_box(Rect2(508, 365, 584, 278), INK, GOLD, 9, 2)
+			var marking: bool = g.modal == "mark"
+			_type(564, 434, "给这里起个名字" if marking else "确定放弃本轮航行？", 27, GOLD, 468, 0, true)
+			if not marking:
+				_type(564, 498, "本轮货物将遗失，海图与已有银币保留。", 20, WHITE, 470)
+			_button("back", Rect2(565, 552, 220, 55), "取消")
+			_button(
+				"mark_ok" if marking else "confirm",
+				Rect2(812, 552, 220, 55),
+				"落笔" if marking else "放弃航行",
+				true,
+				"action"
+			)
+
+
+func _panel(title: String, sub: String) -> void:
+	_box(Rect2(290, 157, 1020, 696), INK, GOLD, 10, 2)
+	_box(Rect2(299, 166, 1002, 678), Color.TRANSPARENT, EDGE, 6)
+	_type(344, 235, title, 34, GOLD, 898, 0, true)
+	_type(347, 279, sub, 19, FOAM, 897)
+	_line(347, 303, 902)
+	_button("back", Rect2(656, 766, 288, 56), "回到航海桌", true, "action", 21)
+
+
+func _atlas() -> void:
+	_panel("九海图册", "可自由翻阅。船棋与红叉只表示你的判断。跨页时从原船棋量取距离。")
+	for i in 9:
+		var id := Vector2i(i % 3 - 1, i / 3 - 1)
+		var r := Rect2(347 + 199 * (i % 3), 331 + 132 * (i / 3), 188, 121)
+		var live: bool = g.chart.page == id
+		var button := "page%d" % i
+		hits[button] = r
+		_box(
+			r,
+			PAPER if live else (WATER if hover == button else SEA),
+			GOLD if live or hover == button else Color("74857c"),
+			5,
+			2
 		)
+		_type(
+			r.position.x + 14,
+			r.position.y + 37,
+			Atlas.title(id),
+			23,
+			INK if live else WHITE,
+			155,
+			0,
+			true
+		)
+		_type(
+			r.position.x + 14,
+			r.position.y + 69,
+			"难度  %s" % str(Atlas.danger(id)).trim_suffix(".0"),
+			17,
+			RED if live else GOLD,
+			155
+		)
+		var labels: PackedStringArray = []
+		if Atlas.page(g.chart.marker) == id:
+			labels.append("船棋")
+		if g.chart.last_target.is_finite() and Atlas.page(g.chart.last_target) == id:
+			labels.append("红叉")
+		if (
+			g.chart.pins.any(func(pin): return Atlas.page(pin.pos) == id)
+			or g.chart.marks.any(func(m): return Atlas.page(m.pos) == id)
+			or g.chart.strokes.any(func(line): return Atlas.page(line[0]) == id)
+		):
+			labels.append("笔记")
+		_type(
+			r.position.x + 14,
+			r.position.y + 102,
+			" · ".join(labels),
+			16,
+			INK if live else FOAM,
+			162
+		)
+	if g.story.final_delivery:
+		_box(Rect2(1012, 194, 222, 59), RED, GOLD, 3, 2)
+		_center(Rect2(1012, 194, 222, 59), "九 海 航 约   ·   印", 20, WHITE, true)
+	_type(971, 370, "白帆海正本", 24, GOLD, 269, 0, true)
+	_wrap(
+		971,
+		417,
+		"正本标明已知海岸。手稿和棋子始终保留，秘境仍需自己寻找。" if g.story.licensed else "抵达外海后，向星图馆提交航历、海岸测绘和外港凭据。",
+		18,
+		WHITE,
+		273
+	)
+	_button(
+		"official",
+		Rect2(970, 532, 274, 54),
+		("切回手稿" if g.chart.official else "展开正本") if g.story.licensed else "尚未获得",
+		g.story.licensed,
+		"chosen"
+	)
+	_button("find", Rect2(970, 604, 274, 54), "翻到船棋所在页", true, "paper", 18)
+
+	_button(
+		"estuary",
+		Rect2(970, 676, 274, 54),
+		"白帆海全图" if g.chart.zoomed else "放大白帆海河口",
+		true,
+		"quiet",
+		18
+	)
+
+
+func _dialogue() -> void:
+	var i: int = g.speaker
+	var data: Array = g.story.conversation(i, v)
+	_box(Rect2(249, 512, 1102, 416), Color("0b252afc"), GOLD, 10, 2)
+	_box(Rect2(259, 522, 1082, 396), Color.TRANSPARENT, EDGE)
+	_face(i, Rect2(291, 555, 327, 327))
+	_type(662, 593, Story.PEOPLE[i], 32, GOLD, 162, 0, true)
+	_type(810, 590, Story.JOBS[i], 19, FOAM, 477)
+	_line(662, 614, 626)
+	_type(662, 658, data[0], 23, GOLD, 602, 0, true)
+	var copy: String = data[1]
+	if g.alternate:
+		copy = [
+			"我年轻时也拿船棋当真。等到有一天，我在纸上靠了岸，抬头却只见了一片海。先看水流和岸上有什么，再决定往哪儿摆。",
+			(
+				"北有羽冰，南有金鱼，西有红树皮，东有蓝帆布。四角也能认，西北见鸦，东北闻铃，西南拾珊瑚，东南捞浮石。记在纸上吧。"
+				if not g.story.inland()
+				else "在纸上画向东两里，船会从它实际所在处向东航行两里，还会被潮水推偏。翻开图册，就能把目标定到隔壁的纸上。"
+			),
+			"先用船上的货物换。货不够，才动用你攒的银币。新船能多装四份货，船体和补给也各多两格。",
+			"星图馆只认实地的航历。手挪船棋、翻看外海纸页都不算。边港在母港东西约八里半、南北约五里，各在一角。"
+		][i]
+	_wrap(662, 708, copy, 21, WHITE, 616)
+	var enabled: bool = i != 2 or g.story.ship == 2 or g.story.can_build(v)
+	_button("ask", Rect2(662, 824, 180, 57), "回到正题" if g.alternate else "再问一句", true, "quiet", 18)
+	_button("back", Rect2(853, 824, 134, 57), "稍后", true, "quiet", 18)
+	_button(
+		"agree",
+		Rect2(1000, 824, 296, 57),
+		data[2] if enabled else "需要 3 货或 4 银币",
+		enabled,
+		"action",
+		20
+	)
