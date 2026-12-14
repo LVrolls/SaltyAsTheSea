@@ -1,2 +1,0 @@
-cc885d06b9deeda00776c5aecf9f03aad428a774166b7aad74feceea9570dc0c  SaltySea-02-Source.zip
-f01a32954c4e677c36532e6189f2907386841d94771addc7707bf1e5f20a0e44  SaltySea-02-Win.zip
