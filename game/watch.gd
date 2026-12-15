@@ -30,7 +30,7 @@ func label() -> String:
 	return "%02d:%02d" % [minutes / 60, minutes % 60]
 
 
-func show_hour(when: float, surge := 0.) -> void:
+func show_hour(when: float, surge := 0., rain := 0.) -> void:
 	hour = fposmod(when, 24.)
 	var solar := sin((hour - 6.) * PI / 12.)
 	night = 1. - smoothstep(-.42, .26, solar)
@@ -46,7 +46,7 @@ func show_hour(when: float, surge := 0.) -> void:
 			_paper.set_shader_parameter("silhouette", _mask.get_texture())
 		_mask.project(surge)
 	var mood := maxf(night, cloud * .94)
-	var gloom := maxf(mood, _sky.storm * .68)
+	var gloom := maxf(maxf(mood, _sky.storm * .68), rain * .84)
 	var strength := 1. - gloom
 	var sun: DirectionalLight3D = _sky.sun
 	var warm := Color("fff0d5").lerp(Color("ffad6d"), twilight)
@@ -60,7 +60,7 @@ func show_hour(when: float, surge := 0.) -> void:
 	_sky.ambient.ambient_light_energy = lerpf(.30, .38, strength)
 	_bounce.light_energy = .19 + strength * .10
 	_bounce.light_color = Color("9dc4ff").lerp(Color("e1efff"), strength)
-	_sky.cabin.watch_light(mood, flash)
+	_sky.cabin.watch_light(maxf(mood, rain * .77), flash)
 	_sky.sea.mat.set_shader_parameter("night", mood)
 	_sky.sea.mat.set_shader_parameter("flash", flash)
 	_paper.set_shader_parameter("watch", Vector4(gloom, twilight, lateral, flash))

@@ -28,6 +28,8 @@ var _wick: OmniLight3D
 var _halo: MeshInstance3D
 var _needle: Node3D
 var _time := 0.0
+var _swing := 0.0
+var _draught := 0.0
 var _brass := ShaderMaterial.new()
 var _paint := StandardMaterial3D.new()
 var _surface := SurfaceTool.new()
@@ -49,6 +51,7 @@ func _ready() -> void:
 	_make_compass()
 	_make_dividers()
 	_surface = null
+	_flicker()
 
 
 func toggle_lamp() -> bool:
@@ -61,8 +64,28 @@ func toggle_lamp() -> bool:
 
 func _process(delta: float) -> void:
 	_time += delta
-	_wick.light_energy = 13.0 + 0.6 * sin(5.7 * _time) + 0.4 * sin(9.8 * _time)
-	_needle.rotation.y = deg_to_rad(-13.0 + sin(_time * 1.9) * 0.8 + sin(_time * 0.72) * 0.45)
+	_flicker()
+
+
+func _flicker() -> void:
+	_wick.light_energy = (13.0 + 0.6 * sin(5.7 * _time) + 0.4 * sin(9.8 * _time)) * (1. - _draught)
+	_needle.rotation.y = (
+		deg_to_rad(-13.0 + sin(_time * 1.9) * 0.8 + sin(_time * 0.72) * 0.45) + _swing
+	)
+
+
+# The flame leans away from the low gunwale. Keep its foot on the wick.
+func set_swell(swing: float, lean: float, draught: float) -> void:
+	_swing = swing
+	_draught = draught
+	var foot := Vector3.UP * 107.
+	var tilt := Basis(lamp.basis.inverse() * Vector3.BACK, lean)
+	var shape := tilt.scaled_local(Vector3(1., 1. - draught * .6, 1.))
+	$Lamp/Flame.transform = Transform3D(shape, foot - shape * foot)
+	_wick.position = foot + shape * (Vector3.UP * 39.)
+	_halo.position = _wick.position + Vector3(0, -1, 27)
+	_halo.scale = Vector3.ONE * (1. - draught)
+	_flicker()
 
 
 func _stand(label: String, at: Vector3) -> Node3D:

@@ -211,7 +211,7 @@ func _draw() -> void:
 		if not as_hand and not g.hidden_ui:
 			_box(Rect2(525, 902, 550, 70), INK, EDGE)
 			_watch(Vector2(537, 915))
-			_type(689, 945, "昼夜与海怪投影", 20, WHITE, 175)
+			_type(689, 945, "风暴与深海巨影", 20, WHITE, 175)
 			_button("skip", Rect2(879, 914, 181, 46), "结束预览  Esc", true, "quiet", 17)
 		return
 	if g.travelling:
@@ -223,6 +223,9 @@ func _draw() -> void:
 		_cards()
 		return
 	if g.hidden_ui or g.desk.inspecting:
+		return
+	if g.modal == "trial":
+		g.trial.Face.draw(self, g.trial)
 		return
 	if g.modal == "loupe":
 		g.loupe.Frame.draw(self, g.loupe)
@@ -368,6 +371,7 @@ func _river() -> void:
 			_button("tool4", Rect2(924, 833, 179, 61), "撤销  ·  右键", true, "quiet", 17)
 		return
 	_header(Story.STOPS[chapter], "白帆海  ·  芦叶舟")
+	_tab("trial", Rect2(1415, 673, 192, 58), "暴风试航  B", Color("953a1c"), 20)
 	_tab("loupe", Rect2(1415, 169, 192, 58), "观物镜  L", Color("175356"), 20)
 	_tab("practice", Rect2(1415, 241, 192, 58), "试推筹码", Color("25605a"), 20)
 	_tab("fleet", Rect2(1415, 313, 192, 58), "看船模  G", Color("88391b"), 20)
@@ -462,6 +466,7 @@ func _header(title: String = "", subtitle: String = "") -> void:
 
 func _captain() -> void:
 	_header()
+	_tab("trial", Rect2(-5, 184, 148, 47), "暴风试航 B", Color("953a1c"), 18)
 	_tab("measure", Rect2(-5, 396, 148, 49), "量海图  R", Color("83602b"), 19)
 	_tab("loupe", Rect2(-5, 507, 148, 49), "观物镜  L", Color("185255"), 19)
 	_tab("stamp", Rect2(-5, 451, 148, 49), "图章  P", Color("305a4f"), 19)
@@ -785,11 +790,12 @@ func _modal() -> void:
 			_button("rule_lesson", Rect2(727, 194, 259, 49), "领航练习  ·  不存档", true, "paper", 19)
 			_button("practice", Rect2(1001, 194, 255, 49), "试推筹码  ·  不存档", true, "paper", 19)
 			_button("try_decks", Rect2(512, 194, 200, 49), "试翻牌  ·  不存档", true, "paper", 19)
-			_button("preview", Rect2(341, 766, 286, 56), "预览昼夜与海怪", true, "chosen", 20)
+			_button("trial", Rect2(557, 766, 238, 56), "暴风试航 B · 不存档", true, "chosen", 19)
+			_button("preview", Rect2(337, 766, 207, 56), "预览风暴与海怪", true, "chosen", 20)
 			_button(
 				"soft_light",
-				Rect2(972, 766, 286, 56),
-				"闪电  ·  " + ("柔和" if g.desk.watch.soft else "标准"),
+				Rect2(808, 766, 240, 56),
+				"风浪与闪电  ·  " + ("柔和" if g.desk.watch.soft else "标准"),
 				true,
 				"quiet",
 				20
@@ -835,7 +841,8 @@ func _panel(title: String, sub: String) -> void:
 	_type(344, 235, title, 34, GOLD, 898, 0, true)
 	_type(347, 279, sub, 19, FOAM, 897)
 	_line(347, 303, 902)
-	_button("back", Rect2(656, 766, 288, 56), "回到航海桌", true, "action", 21)
+	var back := Rect2(1061, 766, 203, 56) if g.modal == "help" else Rect2(656, 766, 288, 56)
+	_button("back", back, "回到航海桌", true, "action", 21)
 
 
 func _dialogue() -> void:

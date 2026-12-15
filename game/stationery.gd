@@ -12,6 +12,7 @@ const INK := Color("100e1b")
 const TEAL := Color("155960")
 
 var reading_glass: MeshInstance3D
+var coin_rest: Array[Transform3D] = []
 var _tool: SurfaceTool
 var _frame := Transform3D.IDENTITY
 var _rng := RandomNumberGenerator.new()
@@ -38,10 +39,29 @@ func _ready() -> void:
 	_start()
 	for at in [Vector3(-19, 0, -14), Vector3(14, 0, -15), Vector3(0, 3.2, -14), Vector3(-7, 0, 17)]:
 		_frame = Transform3D(Basis(Vector3.UP, _rng.randf_range(0.0, 2.0)), at)
+		coin_rest.append(_frame)
 		_coin()
 	_finish("Coins", Vector3(683, 0, 53), Vector3.ZERO, 0.35)
 	_reading_glass()
 	_tool = null
+
+
+# Keep the combined object for picking at rest. During a passage the same
+# four coins can slide and spin independently in one instanced draw.
+func loose_change() -> MultiMeshInstance3D:
+	_start()
+	_coin()
+	_tool.index()
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = _tool.commit()
+	_tool = null
+	batch.instance_count = coin_rest.size()
+	var coins := MultiMeshInstance3D.new()
+	coins.multimesh = batch
+	coins.material_override = $Coins.material_override
+	coins.transform = transform * $Coins.transform
+	return coins
 
 
 ## Turned brass frame and a lacquered handle on the same spindle.
@@ -416,6 +436,7 @@ func _bottle() -> void:
 func _coin() -> void:
 	_turn(
 		[
+			[0, 0, BRONZE],
 			[0, 15, BRONZE],
 			[.6, 16, BRASS],
 			[2.5, 16, LIGHT],

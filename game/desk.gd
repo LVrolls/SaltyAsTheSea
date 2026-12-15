@@ -272,7 +272,7 @@ func leaning() -> bool:
 	return _lean > .01
 
 
-func sailing_pose(strength: float, elapsed: float, turn: float) -> void:
+func sailing_pose(strength: float, elapsed: float, turn: float, roll := 0., impact := 0.) -> void:
 	if _transition and _transition.is_running():
 		_transition.kill()
 	_look = Vector2.ZERO
@@ -281,16 +281,20 @@ func sailing_pose(strength: float, elapsed: float, turn: float) -> void:
 	_lean = 0.
 	# The captain follows the line on the paper. Looking at the horizon
 	# is always a deliberate right-button gesture, even under full sail.
+	var sway := 0. if watch.soft else strength
+	var lean := 0. if watch.soft else roll
+	var shock := 0. if watch.soft else impact
 	camera.position = (
 		EYE.lerp(TRAVEL_EYE, strength)
-		+ Vector3(3.2 * sin(elapsed * 1.7), 3.6 * sin(elapsed * 2.1), 0.) * strength
+		+ Vector3(3.2 * sin(elapsed * 1.7), 3.6 * sin(elapsed * 2.1), 0.) * sway
+		+ Vector3(11. * lean, -12. * shock, 7. * shock)
 	)
 	camera.rotation_degrees = Vector3(
-		-lerpf(PITCH, 68.0, strength),
-		turn * .66 * strength,
-		(.38 * sin(elapsed * 1.9) + turn * .45) * strength
+		-lerpf(PITCH, 68.0, strength) + .52 * shock,
+		turn * .66 * sway,
+		(.28 * sin(elapsed * 1.9) + turn * .45) * sway + 2.8 * lean
 	)
-	camera.fov = lerpf(FOV, 45.75, strength)
+	camera.fov = lerpf(FOV, 50., strength)
 	projection_changed.emit()
 
 

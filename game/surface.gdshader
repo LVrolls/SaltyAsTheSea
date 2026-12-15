@@ -5,6 +5,7 @@ uniform sampler2D chart : source_color, filter_linear, repeat_disable;
 uniform sampler2D silhouette : filter_linear, repeat_disable;
 uniform vec4 watch; // darkness, twilight, window angle, lightning
 uniform float shadow;
+uniform float wet;
 uniform bool lamplight;
 uniform bool glazing;
 uniform bool soft_light;
@@ -98,6 +99,16 @@ vec3 vellum(vec2 p, vec4 writing) {
 	vec3 page = vec3(.891,.816,.697) + relief - ridge;
 	page -= vec3(.171,.217,.237)*burn + vec3(.13,.16,.17)*trim;
 	page -= vec3(.034,.051,.073)*wash + vec3(.105,.153,.171)*foxing;
+	// Water wicks preferentially through the rough cut edges and low fibres.
+	// Keep the wet front in page space so a camera move cannot drag it.
+	if (wet > .0) {
+		float front = edge + 132.*size + 47.*pulp + 21.*tooth + 7.*lint;
+		float dist = front - 79.*wet;
+		float tide_line = 1. - smoothstep(-3.,4.,abs(dist));
+		float stain = 1. - smoothstep(-18.,10.,dist);
+		float patches = smoothstep(.11,.31,pulp+.68*size+.33*tooth+.05*nap);
+		page *= 1. - wet * vec3(.25,.191,.126) * (.61*stain+.48*tide_line+.45*patches);
+	}
 	// The drawing viewport stores premultiplied colour. Pigment settles into
 	// the tooth of the sheet, but dark text never takes on a pale overlay.
 	return page*(1.-writing.a) + writing.rgb*(.955+.47*relief-.28*ridge);

@@ -1,6 +1,6 @@
 extends Node
 
-# Small, reusable mono samples. A separate RNG keeps sound independent of voyage rolls.
+# Small, reusable PCM samples. A separate RNG keeps sound independent of voyage rolls.
 const RATE := 16000
 var _rng := RandomNumberGenerator.new()
 var _enabled := true
@@ -8,6 +8,11 @@ var _loops: Array[AudioStreamPlayer] = []
 var _cues: Dictionary = {}
 var _speed := 0.0
 var _storm := 0.0
+var _rain := 0.
+var _surge := 0.
+var _side := 0
+var _last_roll := -1.
+var _elapsed := -1.
 
 
 func _ready() -> void:
@@ -140,7 +145,74 @@ func _build_samples() -> void:
 	_rush(thunder, .86, 1.18, .31, 31., 137.)
 	_beast_call(thunder, .38)
 	_cues["thunder"] = _player("thunder", thunder)
+	_build_weather()
 	set_enabled(_enabled)
+
+
+func _build_weather() -> void:
+	# Droplets have different arrival times on each side of the canvas.
+	var left := _blank(2.87)
+	var right := left.duplicate()
+	for ear in [left, right]:
+		_rush(ear, 0., 2.87, .095, 180., 1530.)
+		for i in 94:
+			var at := _rng.randf_range(.01, 2.81)
+			_rush(ear, at, .024, _rng.randf_range(.035, .11), 590., 3130.)
+			_ring(ear, at, .055, _rng.randf_range(.009, .042), _rng.randf_range(380., 1780.))
+	_cues["squall"] = _player("squall", left, true, right)
+
+	# A strained plank chatters as it bends. Wood and loose brass catch up
+	# a beat later, sliding towards the lower side of the table.
+	var oak := _blank(.79)
+	_rush(oak, 0., .53, .107, 97., 690.)
+	var phase := 0.
+	for i in roundi(RATE * .56):
+		var t := float(i) / RATE
+		phase += TAU / RATE * (168. + 28. * sin(6. * t) + 4. * sin(74. * t))
+		var pressure := sin(PI * t / .56) * (.6 + .4 * sin(149. * t + 3. * sin(39. * t)))
+		oak[i] += pressure * (.047 * sin(phase) + .023 * sin(phase * 2.13))
+	for at in [.083, .137, .182, .217, .246]:
+		_ring(oak, at, .065, .038, _rng.randf_range(260., 370.))
+	var loose := _blank(.79)
+	_rush(loose, .16, .27, .085, 340., 1870.)
+	for at in [.328, .406]:
+		_ring(loose, at, .111, .091, 223.)
+		_ring(loose, at, .060, .071, 548.)
+		_rush(loose, at, .019, .096, 460., 2190.)
+	for at in [.451, .493, .516]:
+		_ring(loose, at, .233, .038, 1276.)
+		_ring(loose, at, .119, .022, 2141.)
+	for i in oak.size():
+		var plank := oak[i]
+		oak[i] += loose[i] * .48
+		loose[i] += plank * .62
+	_cues["port"] = _player("port", loose, false, oak)
+	_cues["starboard"] = _player("starboard", oak, false, loose)
+
+	# Rough intake before the answering call already in the thunder.
+	var breath := _blank(1.53)
+	_rush(breath, 0., 1.53, .27, 72., 453.)
+	_rush(breath, .37, .93, .071, 470., 1390.)
+	phase = 0.
+	for i in breath.size():
+		var t := float(i) / breath.size()
+		phase += TAU / RATE * (48. + 15. * sin(PI * t) + 1.3 * sin(43. * t))
+		var pulse := .078 * pow(sin(PI * t), 2.) * (.82 + .18 * sin(81. * t))
+		breath[i] += pulse * (sin(phase) + .53 * sin(phase * 2.04) + .35 * sin(phase * 3.))
+	_cues["inhale"] = _player("inhale", breath)
+
+	# The impact is central, the two sheets of foam break independently.
+	var hit := _blank(1.32)
+	_ring(hit, 0., .39, .156, 64.)
+	_rush(hit, 0., .163, .42, 64., 622.)
+	_rush(hit, .018, .54, .31, 60., 309.)
+	var spray := hit.duplicate()
+	for ear in [hit, spray]:
+		_rush(ear, .014, .32, .17, 355., 2610.)
+		_rush(ear, .124, 1.19, .14, 171., 1700.)
+		for i in 37:
+			_rush(ear, _rng.randf_range(.13, .96), .035, .092, 620., 2800.)
+	_cues["breaker"] = _player("breaker", hit, false, spray)
 
 
 func _beast_call(samples: PackedFloat32Array, at: float) -> void:
@@ -185,17 +257,74 @@ func set_passage(speed: float, storm: float) -> void:
 func _mix_passage() -> void:
 	var surf := _loops[0]
 	var wind := _loops[1]
-	var rain := _loops[2]
 	surf.pitch_scale = 1.0 + _speed * 0.52
 	surf.volume_db = -6.0 + _speed * 4.0 + _storm
 	wind.pitch_scale = 1.0 + _speed * 0.33 + _storm * 0.12
 	wind.volume_db = -6.0 + _speed * 3.0 + _storm * 2.0
-	if _storm > 0.001:
-		rain.volume_linear = _storm * 0.55
+	_mix_rain()
+
+
+func _mix_rain() -> void:
+	var rain := _loops[2]
+	var intensity := maxf(_storm, _rain * .86)
+	if intensity > 0.001:
+		rain.volume_linear = intensity * 0.55
 		if not rain.playing:
 			rain.play()
 	elif rain.playing:
 		rain.stop()
+
+
+func _still_weather() -> void:
+	for cue in ["squall", "port", "starboard", "inhale", "breaker", "thunder"]:
+		_cues[cue].stop()
+	_surge = 0.
+	_side = 0
+	_last_roll = -1.
+	_elapsed = -1.
+	_rain = 0.
+	if _enabled:
+		_mix_rain()
+
+
+# Called with the same clock as the deck animation. No timers survive
+# a skipped encounter, and crossing a phase while muted consumes it.
+func weather(rain: float, surge: float, roll: float, elapsed: float, soft: bool) -> void:
+	if _loops.is_empty():
+		return
+	var quiet := rain <= .001 and absf(roll) < .001 and (surge <= 0. or surge >= 1.)
+	if _elapsed >= 0. and (quiet or elapsed < _elapsed):
+		_still_weather()
+	if quiet:
+		return
+	_elapsed = elapsed
+	var level := .55 if soft else 1.
+	_rain = clampf(rain, 0., 1.) * level
+	if _enabled:
+		_mix_rain()
+		var gust: AudioStreamPlayer = _cues["squall"]
+		if _rain > .001:
+			gust.volume_linear = _rain * (.83 + .13 * sin(3.7 * elapsed))
+			if not gust.playing:
+				gust.play()
+		elif gust.playing:
+			gust.stop()
+	if _surge < .10 and surge >= .10 and surge < .47:
+		_weather_cue("inhale", level)
+	if _surge < .54 and surge >= .54 and surge < .94:
+		_weather_cue("breaker", level)
+	_surge = surge
+	var side := 1 if roll > 0. else -1
+	if absf(roll) > .32 and side != _side and elapsed - _last_roll >= .68:
+		_side = side
+		_last_roll = elapsed
+		_weather_cue("port" if side < 0 else "starboard", level * (.53 + .47 * rain))
+
+
+func _weather_cue(cue: String, level: float) -> void:
+	if _enabled:
+		_cues[cue].volume_linear = level
+		play(cue)
 
 
 func play(cue: String) -> void:
@@ -214,13 +343,19 @@ func _blank(seconds: float) -> PackedFloat32Array:
 	return samples
 
 
-func _player(label: String, samples: PackedFloat32Array, loop := false) -> AudioStreamPlayer:
+func _player(
+	label: String, samples: PackedFloat32Array, loop := false, right := PackedFloat32Array()
+) -> AudioStreamPlayer:
 	var pcm := PackedByteArray()
-	pcm.resize(2 * samples.size())
+	var stride := 2 if right.is_empty() else 4
+	pcm.resize(stride * samples.size())
 	for i in samples.size():
-		pcm.encode_s16(2 * i, roundi(clampf(samples[i], -1, 1) * 32767))
+		pcm.encode_s16(stride * i, roundi(clampf(samples[i], -1, 1) * 32767))
+		if stride == 4:
+			pcm.encode_s16(stride * i + 2, roundi(clampf(right[i], -1, 1) * 32767))
 	var wav := AudioStreamWAV.new()
 	wav.mix_rate = RATE
+	wav.stereo = stride == 4
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.data = pcm
 	if loop:

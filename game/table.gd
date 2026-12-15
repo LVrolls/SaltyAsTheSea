@@ -34,6 +34,8 @@ var yard := preload("res://ui/shipyard.gd").new()
 var pieces := preload("res://ui/piece_box.gd").new()
 var tray := preload("res://game/ship_tray.gd").new()
 var exchange := preload("res://ui/exchange.gd").new()
+var trial := preload("res://game/storm_trial.gd").new()
+var squall := preload("res://game/squall.gd").new()
 var loupe := preload("res://game/loupe.gd").new()
 var deck := preload("res://ui/deck_case.gd").new()
 var flight := preload("res://game/card_flight.gd").new()
@@ -101,6 +103,7 @@ func _ready() -> void:
 				get_window().position = usable.get_center() - get_window().size / 2
 	add_child(desk)
 	desk.build(chart)
+	squall.setup(self)
 	desk.scenery.cabin.set_stage(story.ship)
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -121,6 +124,8 @@ func _ready() -> void:
 	# immediately so the tray cannot slide under the tools for one frame.
 	desk.projection_changed.connect(tray.anchor_to_lens)
 	desk.projection_changed.connect(hand.anchor_to_lens)
+	add_child(trial)
+	trial.setup(self)
 	add_child(loupe)
 	loupe.setup(self)
 	add_child(ruler)
@@ -324,6 +329,9 @@ func _hand_input(event: InputEvent) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if modal == "trial":
+		trial.input(event)
+		return
 	if modal == "loupe":
 		loupe.input(event)
 		return
@@ -404,6 +412,8 @@ func _input(event: InputEvent) -> void:
 			)
 		elif hidden_ui or desk.inspecting:
 			return
+		elif event.keycode == KEY_B:
+			act("trial")
 		elif event.keycode == KEY_L:
 			act("loupe")
 		elif event.keycode == KEY_D and v.phase in ["port", "sailing"]:
@@ -568,6 +578,8 @@ func _notification(what: int) -> void:
 		_put_back_card()
 	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT]:
 		loupe.dragging = false
+		if modal == "trial":
+			trial.cancel_drag()
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		pieces.cancel()
 		ruler.cancel_drag()
@@ -978,6 +990,12 @@ func _conclude() -> void:
 
 
 func act(id: String) -> void:
+	if modal == "trial":
+		trial.action(id)
+		return
+	if id == "trial":
+		trial.open()
+		return
 	if previewing:
 		if id in ["stop", "skip"]:
 			_finish_preview()
@@ -1338,6 +1356,7 @@ func _area() -> String:
 
 
 func _resting_view() -> void:
+	squall.settle()
 	var scene := _view()
 	var travel := _river_miles(story.river) if story.inland() else nav.distance
 	desk.scenery.blend(scene, scene, 1., travel, nav.course, 0.)
@@ -1351,8 +1370,8 @@ func _hour() -> float:
 	return desk.watch.START + (0 if v.phase == "port" else maxi(0, v.turn - 1)) * desk.watch.HOURS
 
 
-func _expose(when: float, surge: float) -> void:
-	desk.watch.show_hour(when, surge)
+func _expose(when: float, surge: float, rain := 0.) -> void:
+	desk.watch.show_hour(when, surge, rain)
 	if not _thunder and surge >= .44 and surge < .9:
 		_thunder = true
 		sound.play("thunder")
@@ -1382,10 +1401,12 @@ func _preview_tick(dt: float) -> void:
 	h += 11. * smoothstep(.14, .56, t)
 	h += fposmod(_hour() - 22., 24.) * smoothstep(.82, 1., t)
 	var surge := clampf((t - .51) / .34, 0., 1.)
-	_expose(h, surge)
 	if t >= .055:
 		var tilt := smoothstep(.06, .26, t) * (1. - smoothstep(.87, 1., t))
-		desk.sailing_pose(tilt, _clock, 0.)
+		var rain := smoothstep(.34, .57, t) * (1. - smoothstep(.76, .95, t))
+		squall.expose(h, _clock, tilt, 0., rain, surge)
+	else:
+		_expose(h, surge)
 	hud.queue_redraw()
 
 
@@ -1528,6 +1549,9 @@ func _animate(river: bool, fast: bool, duration: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if modal == "trial":
+		trial.tick(minf(delta, .125))
+		return
 	if previewing:
 		_preview_tick(minf(delta, .125))
 		return
@@ -1560,11 +1584,9 @@ func _tick(dt: float) -> void:
 		desk.face(b.estimated - a.estimated)
 	desk.scenery.blend(a.view, b.view, f, travel_miles, heading, speed)
 	var span: float = 1. / 3. if _river_animation else desk.watch.HOURS
-	var monster: bool = not _river_animation and v.event_key == "beast"
-	var surge := clampf((t - .27) / .71, 0., 1.) if monster else 0.
-	_expose(_hour() - span * (1. - travel_progress), surge)
 	var bank := sin(angle_difference(a.course, b.course)) * sin(PI * f)
-	desk.sailing_pose(speed, _clock, bank)
+	var when := _hour() - span * (1. - travel_progress)
+	squall.passage(t, _clock, when, speed, bank, v.event_key, _river_animation)
 	sound.set_passage(speed, desk.scenery.storm)
 	hud.queue_redraw()
 	if t < 1.:
