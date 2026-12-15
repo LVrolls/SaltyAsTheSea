@@ -195,7 +195,7 @@ func point(p: Vector2) -> void:
 		cursor = Input.CURSOR_HSIZE
 	elif hover != "" or _prop != "":
 		cursor = Input.CURSOR_POINTING_HAND
-	elif (on_deck and not hint and g.on_sheet(p)) or g.modal == "measure":
+	elif (on_deck and not hint and g.on_sheet(p)) or g.modal in ["measure", "stamp"]:
 		cursor = Input.CURSOR_CROSS
 	Input.set_default_cursor_shape(cursor)
 
@@ -223,6 +223,9 @@ func _draw() -> void:
 		_cards()
 		return
 	if g.hidden_ui or g.desk.inspecting:
+		return
+	if g.modal == "stamp":
+		g.printshop.draw_case(self)
 		return
 	if g.modal == "measure":
 		g.ruler.draw_case(self)
@@ -364,6 +367,7 @@ func _river() -> void:
 	_tab("practice", Rect2(1415, 241, 192, 58), "试推筹码", Color("25605a"), 20)
 	_tab("fleet", Rect2(1415, 313, 192, 58), "看船模  G", Color("88391b"), 20)
 	_tab("measure", Rect2(1415, 385, 192, 58), "领航练习  R", Color("83602b"), 19)
+	_tab("stamp", Rect2(1415, 457, 192, 58), "木刻印匣  P", Color("2f534a"), 19)
 	_slip(Rect2(210, 848, 1180, 135))
 	_face(who, Rect2(232, 867, 96, 96))
 	_type(357, 903, Story.PEOPLE[who], 26, INK, 150, 0, true)
@@ -395,7 +399,8 @@ func _move_buttons(r: Rect2) -> void:
 
 func _chart_view() -> void:
 	_header()
-	_tab("measure", Rect2(14, 101, 231, 45), "黄铜量尺  R", Color("83602b"), 18)
+	_tab("measure", Rect2(10, 101, 116, 45), "量尺 R", Color("83602b"), 17)
+	_tab("stamp", Rect2(130, 101, 116, 45), "图章 P", Color("305a4f"), 17)
 	_tools()
 	_box(Rect2(1174, 157, 399, 814), Color("190e08a0"), Color.TRANSPARENT, 14)
 	_box(Rect2(1169, 152, 399, 814), INK, GOLD, 11, 2)
@@ -450,6 +455,7 @@ func _header(title: String = "", subtitle: String = "") -> void:
 func _captain() -> void:
 	_header()
 	_tab("measure", Rect2(-5, 396, 148, 49), "量海图  R", Color("83602b"), 19)
+	_tab("stamp", Rect2(-5, 451, 148, 49), "图章  P", Color("305a4f"), 19)
 	if v.phase in ["port", "sailing"]:
 		g.pieces.shelf(self)
 	for i in 3:
@@ -758,31 +764,7 @@ func _modal() -> void:
 		"atlas":
 			_atlas()
 		"journal":
-			_panel("航海日志", g.story.objective())
-			var names: String = "、".join(g.story.samples)
-			_type(
-				349,
-				341,
-				"已测海岸   /   " + ("靠近白帆海地标，打出测绘牌" if names.is_empty() else names),
-				19,
-				FOAM,
-				903
-			)
-			for i in 6:
-				var n: int = g.log_page * 6 + i
-				if n >= g.story.logbook.size():
-					break
-				_line(349, 367 + 51 * i, 900, Color("506560"))
-				_type(353, 401 + 51 * i, g.story.logbook[n], 18, WHITE, 897)
-			_button("newer", Rect2(351, 691, 144, 43), "较新", g.log_page > 0, "quiet")
-			_button(
-				"older",
-				Rect2(510, 691, 144, 43),
-				"较早",
-				(g.log_page + 1) * 6 < g.story.logbook.size(),
-				"quiet"
-			)
-			_button("people", Rect2(1009, 691, 235, 43), "联系同行者", true, "chosen")
+			preload("res://ui/captains_log.gd").draw(self)
 		"help":
 			_panel("航海手册", "滚轮或 Tab 切换视角   /   右键拖动抬头环顾   /   G 看船模   /   H 隐藏界面   /   F11 全屏")
 			_button("rule_lesson", Rect2(672, 194, 282, 49), "领航练习  ·  不存档", true, "paper", 19)
@@ -802,7 +784,7 @@ func _modal() -> void:
 				["出航", "基础牌 1、2，机缘牌 3，港口与永久牌 4、5。先花行动点，再按空格航行。"],
 				["推断", "R 打开量尺。拖动量距、画线画圆，也能在 B 点摆船。渔村可按 R 练习。"],
 				["落子", "先点纸面摆船，再选目标。可拖动船棋改判，实际的船不会跟着棋子走。"],
-				["绘图", "棋子可从盒里拖到海图上，拖回收起。右键撤销。手稿和棋子跨局保留。"],
+				["绘图", "按 P 打开木刻印匣。图章和棋子都能从盒里拖到海图上，手稿跨航次保留。"],
 				["跨页", "按 M 打开九图。航至页边可翻到相邻页，目标距船棋仍受航程限制。"],
 				["交易", "出港后按 E 推筹码换牌。打出后释放舱位。点左下遭遇卡翻看弃牌堆。"],
 				["正本", "真正驶入外海后，打开「人物」找弥拉领任务，找鲁克换大船。"]

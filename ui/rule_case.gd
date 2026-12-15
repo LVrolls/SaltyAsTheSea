@@ -194,8 +194,9 @@ static func draw(h, r) -> void:
 		else:
 			h._button("rule_trial", Rect2(809, 860, 285, 61), "核对 B 点", ready, "action", 22)
 	else:
-		h._button("rule_label", Rect2(577, 860, 202, 61), "给 B 写题注", ready, "paper", 19)
+		h._button("rule_label", Rect2(577, 860, 156, 61), "给 B 写题注", ready, "paper", 18)
+		h._button("rule_stamp", Rect2(743, 860, 137, 61), "给 B 盖章", ready, "chosen", 18)
 		if h.v.phase == "sailing":
-			h._button("rule_place", Rect2(792, 860, 302, 61), "把船棋放到 B", ready, "action", 21)
+			h._button("rule_place", Rect2(890, 860, 204, 61), "把船棋放到 B", ready, "action", 19)
 		else:
-			h._type(792, 898, "落墨和题注会留到下次出海", 17, h.FOAM, 302, 1)
+			h._type(890, 898, "手稿跨航次保留", 17, h.FOAM, 204, 1)

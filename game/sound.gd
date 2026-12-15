@@ -108,6 +108,14 @@ func _build_samples() -> void:
 	_ring(piece, .043, .086, .053, 319.)
 	_cues["place"] = _player("place", piece)
 
+	var press := _blank(.34)
+	_ring(press, 0., .157, .249, 124.)
+	_ring(press, .002, .083, .159, 297.)
+	_rush(press, 0., .092, .207, 250., 2410.)
+	_rush(press, .134, .091, .112, 760., 4420.)
+	_ring(press, .148, .09, .046, 529.)
+	_cues["press"] = _player("press", press)
+
 	# Bake the flash delay, rolling thunder and answering call into one cue.
 	# Muting stops the entire sequence, including the delayed parts.
 	var thunder := _blank(2.14)

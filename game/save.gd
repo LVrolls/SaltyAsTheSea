@@ -359,7 +359,12 @@ static func _valid_line(line) -> bool:
 
 
 static func _valid_mark(mark) -> bool:
-	return mark is Dictionary and mark.get("name") is String and _point(mark.get("pos"))
+	return (
+		mark is Dictionary
+		and mark.get("name") is String
+		and _point(mark.get("pos"))
+		and (not mark.has("cut") or preload("res://game/seal_art.gd").fits(mark))
+	)
 
 
 static func _valid_chart(n: Dictionary, c: Dictionary) -> bool:

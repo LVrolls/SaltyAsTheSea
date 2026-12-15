@@ -545,6 +545,11 @@ func action(id: String) -> void:
 				close()
 				_g._move_piece(guess)
 				_g._refresh()
+		"rule_stamp":
+			if locked() and not practice:
+				var target := b
+				close()
+				_g.printshop.open(target)
 		"rule_label":
 			if locked() and not practice:
 				var point := b

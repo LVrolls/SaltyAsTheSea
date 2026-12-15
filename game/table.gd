@@ -27,6 +27,7 @@ var chart := Chart.new()
 var desk := Desk.new()
 var hud := Hud.new()
 var hand := Hand.new()
+var printshop := preload("res://game/printshop.gd").new()
 var ruler := preload("res://game/ruler.gd").new()
 var yard := preload("res://ui/shipyard.gd").new()
 var pieces := preload("res://ui/piece_box.gd").new()
@@ -114,6 +115,8 @@ func _ready() -> void:
 	desk.projection_changed.connect(tray.anchor_to_lens)
 	add_child(ruler)
 	ruler.setup(self)
+	add_child(printshop)
+	printshop.setup(self)
 	add_child(yard)
 	add_child(pieces)
 	pieces.setup(self)
@@ -135,7 +138,7 @@ func _refresh(persist := true) -> void:
 	chart.tutorial = story.river if story.inland() else -1
 	chart.range_limit = Story.MILES[2 if story.ship == 2 else 1]
 	chart.planning = (
-		modal != "measure"
+		modal not in ["measure", "stamp"]
 		and not story.inland()
 		and not story.pending
 		and v.phase in ["port", "sailing"]
@@ -285,6 +288,9 @@ func _input(event: InputEvent) -> void:
 	if travelling or previewing:
 		_travel_input(event)
 		return
+	if modal == "stamp":
+		printshop.input(event)
+		return
 	if modal == "measure":
 		ruler.input(event)
 		return
@@ -324,6 +330,8 @@ func _input(event: InputEvent) -> void:
 			)
 		elif hidden_ui or desk.inspecting:
 			return
+		elif event.keycode == KEY_P:
+			act("stamp")
 		elif event.keycode == KEY_R:
 			act("measure")
 		elif event.keycode == KEY_G and v.phase in ["port", "sailing"]:
@@ -456,6 +464,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		pieces.cancel()
 		ruler.cancel_drag()
+		printshop.cancel_drag()
 		yard.dragging = false
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and modal == "exchange":
 		exchange.cancel_drag()
@@ -600,7 +609,13 @@ func _erase(local: Vector2) -> void:
 	for group in ["pins", "marks"]:
 		var items: Array = chart.get(group)
 		for i in range(items.size() - 1, -1, -1):
-			if chart.contains(items[i].pos) and local.distance_to(chart.pixel(items[i].pos)) < 24:
+			var radius := 24.
+			if group == "marks" and items[i].has("cut"):
+				radius = Chart.Cut.WIDTHS[items[i].size_id] * .5
+			if (
+				chart.contains(items[i].pos)
+				and local.distance_to(chart.pixel(items[i].pos)) < radius
+			):
 				_undo.append({"kind": "restore", "group": group, "item": items.pop_at(i), "at": i})
 				message = "已收起，右键可撤销。"
 				return
@@ -865,8 +880,18 @@ func act(id: String) -> void:
 		return
 	if id == "":
 		return
+	if modal == "stamp":
+		printshop.action(id)
+		return
+	if id in ["log_measure", "log_stamp"] and modal == "journal":
+		modal = ""
+		act("measure" if id == "log_measure" else "stamp")
+		return
 	if modal == "measure":
 		ruler.action(id)
+		return
+	if id == "stamp":
+		printshop.open()
 		return
 	if id in ["measure", "measure_card", "rule_lesson"]:
 		ruler.open(id == "rule_lesson")

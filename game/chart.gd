@@ -1,6 +1,7 @@
 extends "res://game/chart_art.gd"
 ## This sheet knows only the navigator's drawing and the printed edition.
 ## Marks, courses and ink are world miles. Only an unfinished draft is in pixels.
+const Cut = preload("res://game/seal_art.gd")
 const Ink = preload("res://game/ink.gd")
 const Atlas = preload("res://game/atlas.gd")
 const ORIGIN := Vector2(548, 305)
@@ -239,6 +240,9 @@ func caption_rect(mark: Dictionary) -> Rect2:
 	var w := clampf(SERIF.get_string_size(mark.name, 0, -1, 21).x + 12, 42, 240)
 	var x := clampf(p.x, AREA.position.x + w / 2, AREA.end.x - w / 2)
 	var y := p.y + 29 if p.y < AREA.end.y - 40 else p.y - 12
+	if mark.has("cut"):
+		var radius := Cut.diameter(p, AREA, mark.size_id, mark.turn) / 2.
+		y = p.y + radius + 18. if p.y + radius < AREA.end.y - 28 else p.y - radius - 4.
 	var rect := Rect2(x - w / 2, y - 21, w, 28)
 	if marker.is_finite():
 		var anchor := pixel(marker)
@@ -255,6 +259,10 @@ func caption_rect(mark: Dictionary) -> Rect2:
 
 func _annotation(mark: Dictionary) -> void:
 	var p := pixel(mark.pos)
+	if mark.has("cut"):
+		Cut.print_on(self, p, AREA, mark)
+		if not mark.caption:
+			return
 	var caption := caption_rect(mark)
 	var x := caption.get_center().x
 	var y := caption.position.y + 21
@@ -262,10 +270,11 @@ func _annotation(mark: Dictionary) -> void:
 	if absf(p.x - x) > w * .5:
 		var end := Vector2(x - signf(x - p.x) * w * .44, y + 5)
 		draw_line(p, end, Color("174d4ed0"), 1.35, true)
-	draw_circle(p, 6.4, PAPER, true, -1, true)
-	draw_circle(p, 5., TEAL, true, -1, true)
-	draw_circle(p + Vector2(.35, -.35), 2.25, PAPER, true, -1, true)
-	draw_arc(p, 5.2, .55, 2.95, 12, Color("102929"), 1.35, true)
+	if not mark.has("cut"):
+		draw_circle(p, 6.4, PAPER, true, -1, true)
+		draw_circle(p, 5., TEAL, true, -1, true)
+		draw_circle(p + Vector2(.35, -.35), 2.25, PAPER, true, -1, true)
+		draw_arc(p, 5.2, .55, 2.95, 12, Color("102929"), 1.35, true)
 	draw_set_transform(Vector2(x, y), -.034)
 	_label(Vector2.ZERO, mark.name, 21, Color("192324"), w, true)
 	var half := w * .43
