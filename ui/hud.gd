@@ -816,7 +816,12 @@ func _modal() -> void:
 			_type(564, 434, "给这里起个名字" if marking else "确定放弃本轮航行？", 27, GOLD, 468, 0, true)
 			if not marking:
 				_type(564, 498, "本轮货物将遗失，海图与已有银币保留。", 20, WHITE, 470)
-			_button("back", Rect2(565, 552, 220, 55), "取消")
+			if marking and not g.story.inland() and g.v.phase in ["port", "sailing"]:
+				_type(565, 546, "地名可改，位置由你判断。落笔后可从这里继续量。", 17, FOAM, 470)
+				_button("back", Rect2(552, 552, 91, 55), "取消")
+				_button("mark_continue", Rect2(653, 552, 149, 55), "落笔接着量", true, "chosen", 19)
+			else:
+				_button("back", Rect2(565, 552, 220, 55), "取消")
 			_button(
 				"mark_ok" if marking else "confirm",
 				Rect2(812, 552, 220, 55),

@@ -234,11 +234,34 @@ func _cross(p: Vector2) -> void:
 		_stroke([p - v * 11 + Vector2(3, 0), p + v * 8, p + v * 17], Color("ab301fc2"), 1.45)
 
 
-func _annotation(mark: Dictionary) -> void:
+func caption_rect(mark: Dictionary) -> Rect2:
 	var p := pixel(mark.pos)
 	var w := clampf(SERIF.get_string_size(mark.name, 0, -1, 21).x + 12, 42, 240)
 	var x := clampf(p.x, AREA.position.x + w / 2, AREA.end.x - w / 2)
 	var y := p.y + 29 if p.y < AREA.end.y - 40 else p.y - 12
+	var rect := Rect2(x - w / 2, y - 21, w, 28)
+	if marker.is_finite():
+		var anchor := pixel(marker)
+		var hull := Rect2(anchor.x - 53, anchor.y - 80, 106, 109)
+		if hull.intersects(rect):
+			var right := maxf(hull.end.x + 6, p.x + 16)
+			var left := minf(hull.position.x - w - 6, p.x - w - 16)
+			var fits := right + w <= AREA.end.x
+			rect.position.x = (
+				right if fits and (p.x >= anchor.x or left < AREA.position.x) else left
+			)
+	return rect
+
+
+func _annotation(mark: Dictionary) -> void:
+	var p := pixel(mark.pos)
+	var caption := caption_rect(mark)
+	var x := caption.get_center().x
+	var y := caption.position.y + 21
+	var w := caption.size.x
+	if absf(p.x - x) > w * .5:
+		var end := Vector2(x - signf(x - p.x) * w * .44, y + 5)
+		draw_line(p, end, Color("174d4ed0"), 1.35, true)
 	draw_circle(p, 6.4, PAPER, true, -1, true)
 	draw_circle(p, 5., TEAL, true, -1, true)
 	draw_circle(p + Vector2(.35, -.35), 2.25, PAPER, true, -1, true)

@@ -267,8 +267,12 @@ func _lessons() -> void:
 			),
 			"practice distance circle %d" % i
 		)
+	await _drag(_paper(Vector2(4.5, 1.5)), OUTSIDE)
+	_span(Vector2(2, 1.5), Vector2(4.5, 1.5))
+	_check(game.ruler.span == 2.5, "cancel keeps the buoy radius and the pending crossing")
 	await _click(_paper(crossing))
 	_span(Vector2(2, 1.5), crossing)
+	_check(game.ruler.span == 0., "select the crossing without a preset length")
 	await _choose("rule_trial")
 	_check(game.ruler.passed and game.ruler.lesson == 2, "pass two-distance fix")
 	_check(
@@ -323,6 +327,90 @@ func _circle(line: PackedVector2Array, a: Vector2, b: Vector2) -> bool:
 		if i > 0:
 			sweep += (line[i - 1] - a).angle_to(line[i] - a)
 	return absf(absf(sweep) - TAU) < .001
+
+
+func _adjust_b() -> void:
+	var before := _snapshot()
+	await _measure(true)
+	await _drag(_paper(A), _paper(B))
+	await _drag(_paper(B) + Vector2(6, 1), _paper(GUESS))
+	_span(A, GUESS)
+
+	# Two clicks allow a line shorter than the handle's hit radius.
+	var close := A + Vector2(.04, 0)
+	await _click(_paper(A))
+	await _click(_paper(close))
+	_span(A, close)
+	await _drag(_paper(close), _paper(B))
+	_span(A, B)
+	await _drag(_paper(B), _paper(close))
+	await _click(_paper(A))
+	_check(not game.ruler.b.is_finite(), "nearby A still starts a new measurement")
+	await _choose("rule_reset")
+
+	var center := Vector2(-6, 0)
+	var east := center + Vector2(2, 0)
+	await _click(_paper(center))
+	await _choose("length4")
+	await _choose("bearing2")
+	_span(center, east)
+	_check(_snapshot() == before, "editing B does not touch the plan or checkpoint")
+	await _choose("rule_ink")
+	await _choose("rule_circle")
+	var saved := _snapshot()
+	var reply: String = game.ruler.reply
+	var tip := _paper(east)
+	var ray := _paper(center + Vector2(0, .75))
+	var south := center + Vector2(0, 2)
+	for miss in [OUTSIDE, _paper(center - Vector2.RIGHT), _paper(center), tip]:
+		_button(tip, true)
+		_move(tip, ray)
+		_check(
+			not game.ruler.locked() and game.ruler.b.distance_to(south) < .001,
+			"preview rotates B while keeping the two-mile preset"
+		)
+		_button(miss, false)
+		await _redraw()
+		_span(center, east)
+		_check(
+			(
+				game.ruler.span == 2.
+				and game.ruler.reply == reply
+				and not game.hud.hits.has("rule_ink")
+				and not game.hud.hits.has("rule_circle")
+			),
+			"invalid or unchanged drop restores both ink guards"
+		)
+	_button(tip, true)
+	_move(tip, ray)
+	await _key(KEY_Z, false, true)
+	game.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_button(ray, false)
+	await _redraw()
+	_span(center, east)
+	_check(
+		game.ruler.span == 2. and game.ruler.reply == reply and _snapshot() == saved,
+		"focus loss restores the locked ruler and ignores the late release"
+	)
+	await _drag(tip, ray)
+	_span(center, south)
+	_check(
+		(
+			game.hud.hits.has("rule_ink")
+			and not game.hud.hits.has("rule_circle")
+			and _snapshot() == saved
+		),
+		"fixed-length rotation changes the line while retaining the original circle"
+	)
+	await _drag(_paper(A), OUTSIDE)
+	_span(center, south)
+	await _drag(_paper(A), _paper(B))
+	_span(A, B)
+	_check(game.ruler.span == 0., "a distant drag starts a fresh measurement")
+	await _choose("rule_undo")
+	await _choose("rule_undo")
+	await _choose("back")
+	_check(game.chart.route == [GOAL] and game.chart.strokes.size() == 1, "preserve the river ink")
 
 
 func _port() -> void:
@@ -588,6 +676,7 @@ func _run() -> void:
 	await _open()
 	await _practice()
 	await _river()
+	await _adjust_b()
 	await _port()
 	await _scales()
 	await _sailing()

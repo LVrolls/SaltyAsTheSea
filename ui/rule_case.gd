@@ -82,7 +82,6 @@ static func _compass(h, r) -> void:
 
 
 static func _notes(h, r) -> void:
-	var g = h.g
 	_trim(h, Rect2(1172, 36, 396, 920))
 	var caption := "阿澜的领航课" if r.practice else "船长的量尺"
 	h._center(Rect2(1200, 75, 340, 51), caption, 30, BRASS, true)
@@ -90,18 +89,14 @@ static func _notes(h, r) -> void:
 	_compass(h, r)
 	if r.a.is_finite() and not r.passed:
 		h._center(Rect2(1201, 404, 339, 28), "点方位转尺", 16, BRASS, true)
+	h._button("back", Rect2(1209, 861, 321, 59), "收尺回桌   Esc", true, "paper", 20)
+	if not r.practice:
+		r.slips.draw(h, r)
+		return
 	h._slip(Rect2(1201, 434, 339, 399))
-	var heading := "领航员口述"
-	var first := "拾贝滩在白帆港正东 3 海里。再往东 3 海里是灯塔港。"
-	var other := "从船棋量起，在 B 点给听来的地名写上题注。"
-	if r.practice:
-		heading = ["一  ·  拾漂流瓶", "二  ·  隔礁望船", "三  ·  两圆辨位"][r.lesson]
-		first = QUESTIONS[r.lesson]
-		other = HINTS[r.lesson]
-	elif h.v.phase != "port":
-		heading = "瞭望记录"
-		first = g.nav.hint
-		other = g.story.sight if g.story.sight != "" else "红叉是目标。按水流方向试量偏移，也可打出测绘牌再来。"
+	var heading: String = ["一  ·  拾漂流瓶", "二  ·  隔礁望船", "三  ·  两圆辨位"][r.lesson]
+	var first: String = QUESTIONS[r.lesson]
+	var other: String = HINTS[r.lesson]
 	h._type(1228, 491, heading, 23, OXIDE, 284, 0, true)
 	h._line(1229, 510, 281)
 	h._wrap(1230, 553, first, 21, DEEP, 280)
@@ -111,7 +106,6 @@ static func _notes(h, r) -> void:
 		h._wrap(1230, 744, r.reply, 19, DEEP, 280)
 	else:
 		h._wrap(1230, 703, other, 19, GREEN, 279)
-	h._button("back", Rect2(1209, 861, 321, 59), "收尺回桌   Esc", true, "paper", 20)
 
 
 static func draw(h, r) -> void:
@@ -126,7 +120,7 @@ static func draw(h, r) -> void:
 	elif r.reply != "":
 		cue = r.reply
 	elif r.locked():
-		cue = "尺已固定。再次拖动可重测，右键清空。"
+		cue = "拖动 B 针微调，点别处重测，右键清空。"
 	elif r.a.is_finite():
 		cue = "选尺长后点右侧罗盘定向，也可以在海图上直接选 B。"
 	h._type(404, 79, cue, 20, CREAM, 677, 2)

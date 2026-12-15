@@ -11,10 +11,12 @@ const SIGHT := Vector2(3, 0)
 const NAMES := ["北", "东北", "东", "东南", "南", "西南", "西", "西北"]
 var a := Vector2.INF
 var b := Vector2.INF
+var slips := preload("res://ui/pilot_slips.gd").new()
 var practice := false
 var lesson := 0
 var passed := false
 var reply := ""
+var span := 0.
 var _g
 var _sheet
 var _instrument := Rule.new()
@@ -26,11 +28,11 @@ var _held := false
 var _second := false
 var _start := Vector2.ZERO
 var _prior := Vector2.INF
+var _before_drag := {}
 var _locked := false
 var _inked := false
 var _circled := false
 var _own_ink := 0
-var span := 0.
 var _pick_crossing := false
 
 
@@ -67,6 +69,7 @@ func open(as_lesson := false) -> void:
 		_g.desk.viewport.add_child(_sheet)
 		_exercise(0)
 	else:
+		slips.prepare(_sheet, _g.v.phase == "port")
 		_own_ink = 0
 		passed = false
 		reset()
@@ -174,6 +177,13 @@ func _needle(where: Vector2, label: String, tint: Color) -> void:
 		if valid_pair():
 			var away: Vector2 = ((a - b) if label == "A" else (b - a)).normalized()
 			shift = (away + away.orthogonal() * .55).normalized() * 46.
+	# If a badge would cover a handwritten name, move it beyond the rail.
+	for note in _sheet.marks:
+		if _sheet.contains(note.pos) and _sheet.caption_rect(note).grow(12).has_point(p + shift):
+			var side := -1. if (not valid_pair() or b.x >= a.x) == (label == "A") else 1.
+			shift = Vector2(side * 17, -44 if p.y > Chart.AREA.position.y + 56 else 44)
+			_tracing.draw_line(p, p + shift, Color(tint, .72), 1.45, true)
+			break
 	var center: Vector2 = (p + shift).clamp(
 		Chart.AREA.position + Vector2.ONE * 6, Chart.AREA.end - Vector2.ONE * 6
 	)
@@ -271,9 +281,45 @@ func _aim(index: int) -> void:
 	_show()
 
 
+func _press(point: Vector2, screen: Vector2) -> void:
+	_before_drag.clear()
+	if locked():
+		# Hit-test before snapping. At short lengths, let the nearer needle win.
+		var tip: Vector2 = _g.desk.screen_for(_sheet.pixel(b))
+		var origin: Vector2 = _g.desk.screen_for(_sheet.pixel(a))
+		var d := screen.distance_to(tip)
+		_before_drag = {
+			"a": a,
+			"b": b,
+			"span": span,
+			"reply": reply,
+			"inked": _inked,
+			"circled": _circled,
+			"crossing": _pick_crossing,
+			"tip": d <= 12. and d < screen.distance_to(origin)
+		}
+		if _before_drag.tip or _pick_crossing:
+			if not _before_drag.tip:
+				_pick_crossing = false
+				span = 0.
+			_locked = false
+			reply = ""
+	_second = a.is_finite() and not _locked
+	if not _second:
+		_start_at(point)
+	_prior = b
+	_held = true
+	_start = screen
+	_g.hud.queue_redraw()
+	_g.sound.play("click")
+
+
 func _drop(point: Vector2, screen: Vector2) -> void:
-	_held = false
 	if not point.is_finite():
+		if not _before_drag.is_empty():
+			cancel_drag()
+			return
+		_held = false
 		if _second:
 			_end_at(_prior)
 		else:
@@ -281,6 +327,16 @@ func _drop(point: Vector2, screen: Vector2) -> void:
 		return
 	if _second or screen.distance_to(_start) > 4.:
 		_end_at(point)
+		if _second and not _before_drag.is_empty():
+			if (
+				not valid_pair()
+				or b.distance_to(_prior) < .0001
+				or (_before_drag.tip and screen.distance_to(_start) < 2.)
+			):
+				cancel_drag()
+				return
+			# Pivoting a fixed ruler changes the line but keeps the same circle.
+			_circled = _before_drag.circled and absf(miles() - a.distance_to(_prior)) < .0001
 		_locked = valid_pair()
 		if _locked:
 			reply = ""
@@ -289,19 +345,35 @@ func _drop(point: Vector2, screen: Vector2) -> void:
 			reply = "针尖超出纸面，换个方向或缩短尺长。"
 	else:
 		_end_at(Vector2.INF)
+	_held = false
+	_before_drag.clear()
 	_show()
 
 
 func cancel_drag() -> void:
-	if _held:
+	if not _held:
+		return
+	if _before_drag.is_empty():
 		reset()
+		return
+	a = _before_drag.a
+	b = _before_drag.b
+	span = _before_drag.span
+	reply = _before_drag.reply
+	_inked = _before_drag.inked
+	_circled = _before_drag.circled
+	_pick_crossing = _before_drag.crossing
+	_locked = true
+	_held = false
+	_before_drag.clear()
+	_show()
 
 
 func input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode in [KEY_R, KEY_ESCAPE]:
 			close()
-		elif event.keycode == KEY_Z and event.ctrl_pressed:
+		elif event.keycode == KEY_Z and event.ctrl_pressed and not _held:
 			action("rule_undo")
 		return
 	if event is InputEventMouseMotion:
@@ -327,23 +399,12 @@ func input(event: InputEvent) -> void:
 	if not event.pressed:
 		if _held:
 			_drop(p, event.position)
-		return
-	var key: String = _g.hud.hit(event.position)
-	if key != "":
-		action(key)
-	elif p.is_finite() and not passed:
-		if _pick_crossing:
-			_pick_crossing = false
-			_locked = false
-			span = 0.
-			reply = ""
-		_second = a.is_finite() and not _locked
-		if not _second:
-			_start_at(p)
-		_prior = b
-		_held = true
-		_start = event.position
-		_g.sound.play("click")
+	elif not _held:
+		var key: String = _g.hud.hit(event.position)
+		if key != "":
+			action(key)
+		elif p.is_finite() and not passed:
+			_press(p, event.position)
 
 
 func _circles_ready() -> bool:
@@ -435,6 +496,9 @@ func _check_answer() -> void:
 
 
 func action(id: String) -> void:
+	if id.begins_with("pilot_"):
+		slips.turn(self, id)
+		return
 	if id.begins_with("length"):
 		_graduation(int(id[-1]))
 		return

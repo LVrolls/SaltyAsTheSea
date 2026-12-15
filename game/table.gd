@@ -988,6 +988,19 @@ func act(id: String) -> void:
 			chart.page = Atlas.page(chart.marker)
 			modal = ""
 			set_view(true)
+		"mark_continue":
+			if modal != "mark" or story.inland() or v.phase not in ["port", "sailing"]:
+				return
+			if hud.focus_text.text.strip_edges().is_empty():
+				hud.focus_text.placeholder_text = "先写下地名，再从这里起量"
+				hud.focus_text.grab_focus()
+				return
+			act("mark_ok")
+			ruler.open()
+			if modal == "measure":
+				ruler._start_at(_mark_at)
+				ruler.reply = "从刚写的题注起，选尺长和方位。"
+			return
 		"back", "mark_ok":
 			if modal == "ship":
 				yard.dragging = false
@@ -1010,6 +1023,7 @@ func act(id: String) -> void:
 					_undo.append({"kind": "mark"})
 					message = "已记下「%s」。" % text
 			hud.focus_text.hide()
+			hud.focus_text.placeholder_text = "输入地名或提示，最多 10 个字"
 			modal = ""
 			chart.draft.clear()
 		"sound":
