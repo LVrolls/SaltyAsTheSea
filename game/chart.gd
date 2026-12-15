@@ -1,6 +1,7 @@
 extends "res://game/chart_art.gd"
 ## This sheet knows only the navigator's drawing and the printed edition.
 ## Marks, courses and ink are world miles. Only an unfinished draft is in pixels.
+const Ink = preload("res://game/ink.gd")
 const Atlas = preload("res://game/atlas.gd")
 const ORIGIN := Vector2(548, 305)
 const MILE := 60.0
@@ -31,6 +32,9 @@ var marker := Vector2.ZERO
 var show_tip := false
 var landmarks: Dictionary = {}
 var wake: Array[Vector2] = []
+# Only retain geometry that was drawn on the last frame.
+var _ink_cache: Dictionary[PackedVector2Array, Ink] = {}
+var _visible_ink: Dictionary[PackedVector2Array, Ink] = {}
 
 
 func record(_sights: Array[Dictionary]) -> void:
@@ -63,7 +67,7 @@ func contains(p: Vector2) -> bool:
 	return p.is_finite() and local.x <= LIMIT.end.x and local.y <= LIMIT.end.y
 
 
-func snap_waypoint(p: Vector2) -> Vector2:
+func snap_waypoint(p: Vector2, grid := true) -> Vector2:
 	var candidates: Array[Vector2] = []
 	if tutorial >= 0:
 		candidates.assign(RIVER)
@@ -76,7 +80,7 @@ func snap_waypoint(p: Vector2) -> Vector2:
 		candidates.append(pin.pos)
 	for mark in marks:
 		candidates.append(mark.pos)
-	var result := p.snapped(Vector2(0.05, 0.05))
+	var result := p.snapped(Vector2(0.05, 0.05)) if grid else p
 	var nearest := 0.43 / CLOSE if zoomed else 0.43
 	for site in candidates:
 		if contains(site) and p.distance_to(site) < nearest:
@@ -105,20 +109,15 @@ func _clip(a: Vector2, b: Vector2) -> PackedVector2Array:
 	return [a + d * lo, a + d * hi]
 
 
-# The broad side of a split nib lays a darker edge on the downstroke. Keep the
-# centreline intact so marks line up with the eraser and the other scale.
 func _ink_run(run: PackedVector2Array, tint: Color, width: float, quill: bool) -> void:
 	if not quill:
 		draw_polyline(run, tint, width, true)
 		return
-	draw_polyline(run, Color(tint, .2), width + 1.65, true)
-	draw_polyline(run, tint, width * .83, true)
-	var cut := Vector2(-.26, .18) * width
-	draw_set_transform(cut)
-	draw_polyline(run, Color("0b3639cc"), width * .53, true)
-	draw_set_transform(Vector2.ZERO)
-	for end in [run[0], run[-1]]:
-		draw_circle(end, width * .51, tint, true, -1, true)
+	var nib: Ink = _ink_cache.get(run)
+	if nib == null or nib.size_px != width or nib.color != tint:
+		nib = Ink.new(run, tint, width, AREA)
+	_visible_ink[run] = nib
+	nib.draw_on(get_canvas_item())
 
 
 func _stroke(
@@ -133,7 +132,7 @@ func _stroke(
 			if not segment.is_empty():
 				if not run.is_empty() and not run[-1].is_equal_approx(segment[0]):
 					_ink_run(run, tint, width, quill)
-					run.clear()
+					run = PackedVector2Array()
 				if run.is_empty():
 					run.append(segment[0])
 				run.append(segment[1])
@@ -237,12 +236,20 @@ func _cross(p: Vector2) -> void:
 
 func _annotation(mark: Dictionary) -> void:
 	var p := pixel(mark.pos)
-	var w := clampf(SERIF.get_string_size(mark.name, 0, -1, 19).x + 12, 42, 220)
+	var w := clampf(SERIF.get_string_size(mark.name, 0, -1, 21).x + 12, 42, 240)
 	var x := clampf(p.x, AREA.position.x + w / 2, AREA.end.x - w / 2)
-	var y := p.y + 26 if p.y < AREA.end.y - 33 else p.y - 12
-	draw_circle(p, 4, INK)
-	draw_circle(p, 1.8, PAPER)
-	_label(Vector2(x, y), mark.name, 19, INK, w, true)
+	var y := p.y + 29 if p.y < AREA.end.y - 40 else p.y - 12
+	draw_circle(p, 6.4, PAPER, true, -1, true)
+	draw_circle(p, 5., TEAL, true, -1, true)
+	draw_circle(p + Vector2(.35, -.35), 2.25, PAPER, true, -1, true)
+	draw_arc(p, 5.2, .55, 2.95, 12, Color("102929"), 1.35, true)
+	draw_set_transform(Vector2(x, y), -.034)
+	_label(Vector2.ZERO, mark.name, 21, Color("192324"), w, true)
+	var half := w * .43
+	draw_polyline(
+		[Vector2(-half, 5), Vector2(0, 6), Vector2(half, 4)], Color("174d4ed0"), 1.2, true
+	)
+	draw_set_transform(Vector2.ZERO)
 
 
 func _draw() -> void:
@@ -279,6 +286,8 @@ func _draw() -> void:
 			_stroke(draft, RUST, 3.5)
 		else:
 			_stroke(draft, TEAL, 3.7 if zoomed else 2.9, false, true)
+	_ink_cache = _visible_ink
+	_visible_ink = {}
 	if contains(last_target):
 		_cross(pixel(last_target))
 	if tutorial >= 0 and tutorial < RIVER.size() - 1 and zoomed:

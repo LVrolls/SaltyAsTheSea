@@ -27,6 +27,7 @@ var chart := Chart.new()
 var desk := Desk.new()
 var hud := Hud.new()
 var hand := Hand.new()
+var ruler := preload("res://game/ruler.gd").new()
 var yard := preload("res://ui/shipyard.gd").new()
 var pieces := preload("res://ui/piece_box.gd").new()
 var tray := preload("res://game/ship_tray.gd").new()
@@ -111,6 +112,8 @@ func _ready() -> void:
 	# A camera tween advances after _process. Apply its new field of view
 	# immediately so the tray cannot slide under the tools for one frame.
 	desk.projection_changed.connect(tray.anchor_to_lens)
+	add_child(ruler)
+	ruler.setup(self)
 	add_child(yard)
 	add_child(pieces)
 	pieces.setup(self)
@@ -132,7 +135,11 @@ func _refresh(persist := true) -> void:
 	chart.tutorial = story.river if story.inland() else -1
 	chart.range_limit = Story.MILES[2 if story.ship == 2 else 1]
 	chart.planning = (
-		not story.inland() and not story.pending and v.phase in ["port", "sailing"] and tool < 2
+		modal != "measure"
+		and not story.inland()
+		and not story.pending
+		and v.phase in ["port", "sailing"]
+		and tool < 2
 	)
 	desk.arrange(chart, _drag, _drag_to)
 	chart.queue_redraw()
@@ -278,6 +285,9 @@ func _input(event: InputEvent) -> void:
 	if travelling or previewing:
 		_travel_input(event)
 		return
+	if modal == "measure":
+		ruler.input(event)
+		return
 	if pieces.input(event):
 		return
 	if modal == "ship" and yard.handle(event, self):
@@ -314,6 +324,8 @@ func _input(event: InputEvent) -> void:
 			)
 		elif hidden_ui or desk.inspecting:
 			return
+		elif event.keycode == KEY_R:
+			act("measure")
 		elif event.keycode == KEY_G and v.phase in ["port", "sailing"]:
 			act("fleet")
 		elif event.keycode == KEY_E and not story.inland():
@@ -443,6 +455,7 @@ func _release_look() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		pieces.cancel()
+		ruler.cancel_drag()
 		yard.dragging = false
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and modal == "exchange":
 		exchange.cancel_drag()
@@ -851,6 +864,12 @@ func act(id: String) -> void:
 			hud.queue_redraw()
 		return
 	if id == "":
+		return
+	if modal == "measure":
+		ruler.action(id)
+		return
+	if id in ["measure", "measure_card", "rule_lesson"]:
+		ruler.open(id == "rule_lesson")
 		return
 	var previous := v.phase
 	match id:

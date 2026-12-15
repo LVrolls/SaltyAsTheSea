@@ -195,7 +195,7 @@ func point(p: Vector2) -> void:
 		cursor = Input.CURSOR_HSIZE
 	elif hover != "" or _prop != "":
 		cursor = Input.CURSOR_POINTING_HAND
-	elif on_deck and not hint and g.on_sheet(p):
+	elif (on_deck and not hint and g.on_sheet(p)) or g.modal == "measure":
 		cursor = Input.CURSOR_CROSS
 	Input.set_default_cursor_shape(cursor)
 
@@ -223,6 +223,9 @@ func _draw() -> void:
 		_cards()
 		return
 	if g.hidden_ui or g.desk.inspecting:
+		return
+	if g.modal == "measure":
+		g.ruler.draw_case(self)
 		return
 	if g.tray.visible:
 		for id in g.tray.IDS:
@@ -360,6 +363,7 @@ func _river() -> void:
 	_header(Story.STOPS[chapter], "白帆海  ·  芦叶舟")
 	_tab("practice", Rect2(1415, 241, 192, 58), "试推筹码", Color("25605a"), 20)
 	_tab("fleet", Rect2(1415, 313, 192, 58), "看船模  G", Color("88391b"), 20)
+	_tab("measure", Rect2(1415, 385, 192, 58), "领航练习  R", Color("83602b"), 19)
 	_slip(Rect2(210, 848, 1180, 135))
 	_face(who, Rect2(232, 867, 96, 96))
 	_type(357, 903, Story.PEOPLE[who], 26, INK, 150, 0, true)
@@ -391,6 +395,7 @@ func _move_buttons(r: Rect2) -> void:
 
 func _chart_view() -> void:
 	_header()
+	_tab("measure", Rect2(14, 101, 231, 45), "黄铜量尺  R", Color("83602b"), 18)
 	_tools()
 	_box(Rect2(1174, 157, 399, 814), Color("190e08a0"), Color.TRANSPARENT, 14)
 	_box(Rect2(1169, 152, 399, 814), INK, GOLD, 11, 2)
@@ -444,6 +449,7 @@ func _header(title: String = "", subtitle: String = "") -> void:
 
 func _captain() -> void:
 	_header()
+	_tab("measure", Rect2(-5, 396, 148, 49), "量海图  R", Color("83602b"), 19)
 	if v.phase in ["port", "sailing"]:
 		g.pieces.shelf(self)
 	for i in 3:
@@ -779,6 +785,7 @@ func _modal() -> void:
 			_button("people", Rect2(1009, 691, 235, 43), "联系同行者", true, "chosen")
 		"help":
 			_panel("航海手册", "滚轮或 Tab 切换视角   /   右键拖动抬头环顾   /   G 看船模   /   H 隐藏界面   /   F11 全屏")
+			_button("rule_lesson", Rect2(672, 194, 282, 49), "领航练习  ·  不存档", true, "paper", 19)
 			_button("practice", Rect2(971, 194, 285, 49), "试推筹码  ·  不存档", true, "paper", 19)
 			_button("preview", Rect2(341, 766, 286, 56), "预览昼夜与海怪", true, "chosen", 20)
 			_button(
@@ -793,7 +800,7 @@ func _modal() -> void:
 				["学徒", "先与纪伯交谈。点柳堤、拖画到水闸、用墨笔标浅滩，再到白帆港领船。"],
 				["规划", "选「定向」或「画航线」。从船棋起算，超出虚线圈的部分自动截掉。"],
 				["出航", "基础牌 1、2，机缘牌 3，港口与永久牌 4、5。先花行动点，再按空格航行。"],
-				["推断", "真实船位受水流影响。红叉只记目标，没看到陆地也是线索。J 查看日志。"],
+				["推断", "R 打开量尺。拖动量距、画线画圆，也能在 B 点摆船。渔村可按 R 练习。"],
 				["落子", "先点纸面摆船，再选目标。可拖动船棋改判，实际的船不会跟着棋子走。"],
 				["绘图", "棋子可从盒里拖到海图上，拖回收起。右键撤销。手稿和棋子跨局保留。"],
 				["跨页", "按 M 打开九图。航至页边可翻到相邻页，目标距船棋仍受航程限制。"],

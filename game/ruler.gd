@@ -1,0 +1,503 @@
+extends Node
+## Both needles are in chart miles. The navigator never supplies a position.
+const Chart = preload("res://game/chart.gd")
+const Face = preload("res://ui/rule_case.gd")
+const Rule = preload("res://game/parallel_rule.gd")
+const INDIGO := Color("383072")
+const BLUE := Color("13565c")
+const PAPER := Color("ffefc3")
+const RANGE := [Vector2(2, -1.5), Vector2(2, 1.5)]
+const SIGHT := Vector2(3, 0)
+const NAMES := ["北", "东北", "东", "东南", "南", "西南", "西", "西北"]
+var a := Vector2.INF
+var b := Vector2.INF
+var practice := false
+var lesson := 0
+var passed := false
+var reply := ""
+var _g
+var _sheet
+var _instrument := Rule.new()
+var _bottle: Node3D
+var _radii: Array[Vector2] = []
+var _tracing := Node2D.new()
+var _focus := false
+var _held := false
+var _second := false
+var _start := Vector2.ZERO
+var _prior := Vector2.INF
+var _locked := false
+var _inked := false
+var _circled := false
+var _own_ink := 0
+var span := 0.
+var _pick_crossing := false
+
+
+func setup(table) -> void:
+	_g = table
+	_g.desk.add_child(_instrument)
+	_instrument.hide()
+	_g.desk.viewport.add_child(_tracing)
+	_tracing.scale = _g.chart.scale
+	_tracing.z_index = 9
+	_tracing.draw.connect(_draw_needles)
+
+
+func open(as_lesson := false) -> void:
+	if (
+		_g.modal != ("help" if as_lesson else "")
+		or _g._drag != -1
+		or _g._right_down
+		or not _g.chart.draft.is_empty()
+	):
+		return
+	_focus = _g.desk.focused
+	_g.modal = "measure"
+	practice = as_lesson or _g.story.inland()
+	_g.set_view(true)
+	_sheet = _g.chart
+	if practice:
+		# A separate, disposable leaf. Even a half-finished lesson is untouched.
+		_g.chart.hide()
+		_sheet = Chart.new()
+		_sheet.scale = _g.chart.scale
+		_sheet.planning = false
+		_sheet.marker = Vector2.INF
+		_g.desk.viewport.add_child(_sheet)
+		_exercise(0)
+	else:
+		_own_ink = 0
+		passed = false
+		reset()
+
+
+func close() -> void:
+	if _bottle:
+		_bottle.hide()
+	_held = false
+	_instrument.hide()
+	if practice:
+		_sheet.hide()
+		_sheet.queue_free()
+		_g.chart.show()
+	_sheet = null
+	_g.modal = ""
+	_g.set_view(_focus)
+	_tracing.queue_redraw()
+
+
+func _exercise(number: int) -> void:
+	lesson = number
+	_radii.clear()
+	if _bottle:
+		_bottle.hide()
+	passed = false
+	_own_ink = 0
+	_sheet.strokes.clear()
+	_sheet.marks.clear()
+	_sheet.pins.clear()
+	_sheet.marker = Vector2.INF
+	if lesson == 1:
+		_sheet.marks.append({"pos": SIGHT, "name": "白礁"})
+	elif lesson == 2:
+		for i in 2:
+			_sheet.marks.append({"pos": RANGE[i], "name": ["北浮标", "南浮标"][i]})
+	_sheet.queue_redraw()
+	_g.desk.arrange(_sheet)
+	reset()
+
+
+func reset() -> void:
+	span = 0.
+	_pick_crossing = false
+	a = Vector2.INF
+	b = Vector2.INF
+	reply = ""
+	_locked = false
+	_held = false
+	_inked = false
+	_circled = false
+	_show()
+
+
+func valid_pair() -> bool:
+	return a.is_finite() and b.is_finite() and a.distance_to(b) >= .009
+
+
+func locked() -> bool:
+	return valid_pair() and _locked and not _held
+
+
+func miles() -> float:
+	return a.distance_to(b) if valid_pair() else 0.
+
+
+func bearing() -> int:
+	return posmod(roundi(rad_to_deg((b - a).angle())) + 90, 360) if valid_pair() else 0
+
+
+func heading(reverse := false) -> String:
+	var deg := posmod(bearing() + (180 if reverse else 0), 360)
+	return "%s  %03d°" % [NAMES[posmod(roundi(deg / 45.), 8)], deg]
+
+
+func _show() -> void:
+	if valid_pair():
+		_instrument.lay(
+			_g.desk._on_table(_sheet.pixel(a)), _g.desk._on_table(_sheet.pixel(b)), miles()
+		)
+	else:
+		_instrument.hide()
+	_tracing.queue_redraw()
+	_g.desk.redraw()
+	_g.hud.queue_redraw()
+
+
+func _needle(where: Vector2, label: String, tint: Color) -> void:
+	var p: Vector2 = _sheet.pixel(where)
+	_tracing.draw_circle(p, 6.2, PAPER, true, -1, true)
+	_tracing.draw_circle(p, 5.6, tint, false, 2., true)
+	_tracing.draw_circle(p, 2., tint)
+	var shift := Vector2(0, 22 if p.y < 94 else -22)
+	if valid_pair():
+		var along: Vector2 = (b - a).normalized()
+		shift = along.orthogonal() * 22 + along * (10 if label == "B" else -10)
+	if _sheet.marker.is_finite() and where.distance_to(_sheet.marker) < .15:
+		# Leave the seal visible even when the pin lies under the hull.
+		_tracing.draw_arc(p, 37, 0, TAU, 64, PAPER, 5., true)
+		_tracing.draw_arc(p, 37, 0, TAU, 64, tint, 2.6, true)
+		shift = Vector2(
+			-37 if p.x > Chart.AREA.get_center().x else 37,
+			25 if p.y < Chart.AREA.get_center().y else -25
+		)
+		if valid_pair():
+			var away: Vector2 = ((a - b) if label == "A" else (b - a)).normalized()
+			shift = (away + away.orthogonal() * .55).normalized() * 46.
+	var center: Vector2 = (p + shift).clamp(
+		Chart.AREA.position + Vector2.ONE * 6, Chart.AREA.end - Vector2.ONE * 6
+	)
+	_tracing.draw_circle(center, 12., tint, true, -1, true)
+	_tracing.draw_circle(center, 12., PAPER, false, 1.2, true)
+	_tracing.draw_string(
+		Chart.SERIF, center + Vector2(-10, 5.6), label, HORIZONTAL_ALIGNMENT_CENTER, 20, 16, PAPER
+	)
+
+
+func _draw_needles() -> void:
+	if _sheet == null or passed:
+		return
+	if valid_pair():
+		var p: Vector2 = _sheet.pixel(a)
+		var q: Vector2 = _sheet.pixel(b)
+		_tracing.draw_dashed_line(p, q, Color("763410d0"), 1.6, 6., true, true)
+	if a.is_finite():
+		_needle(a, "A", BLUE)
+	if valid_pair():
+		_needle(b, "B", INDIGO)
+
+
+func _at(screen: Vector2) -> Vector2:
+	if _g.hud.hit(screen) != "":
+		return Vector2.INF
+	var p: Vector2 = _sheet.point(_g.desk.paper_at(screen))
+	if not _sheet.contains(p):
+		return Vector2.INF
+	# Only snap to visible markings. Unprinted sites are never candidates.
+	var snapped: Vector2 = _sheet.snap_waypoint(p, false)
+	if _sheet.contains(_sheet.last_target) and _sheet.last_target.distance_to(p) <= .12:
+		return _sheet.last_target
+	if _sheet.contains(_sheet.marker) and _sheet.marker.distance_to(p) <= .12:
+		return _sheet.marker
+	if _sheet.contains(snapped) and p.distance_to(snapped) <= (.05 if _sheet.zoomed else .16):
+		return snapped
+	return p
+
+
+func _start_at(point: Vector2) -> void:
+	reset()
+	a = point
+	_show()
+
+
+# Preset lengths constrain only the player's chosen ray, never a sighting.
+func _end_at(point: Vector2) -> void:
+	if span > 0. and point.is_finite():
+		point = a + a.direction_to(point) * span if not point.is_equal_approx(a) else Vector2.INF
+		if not _sheet.contains(point):
+			point = Vector2.INF
+	if b != point:
+		b = point
+		_inked = false
+		_circled = false
+		_show()
+
+
+func _graduation(index: int) -> void:
+	if passed or not a.is_finite() or index not in range(1, 7):
+		return
+	var length := index * .5
+	span = 0. if is_equal_approx(span, length) else length
+	_pick_crossing = false
+	reply = ""
+	if locked() and span > 0.:
+		var dest := a + a.direction_to(b) * span
+		if not _sheet.contains(dest):
+			_locked = false
+			b = Vector2.INF
+			reply = "该方向超出纸面，换个方向或缩短尺长。"
+		else:
+			_end_at(dest)
+	_g.sound.play("click")
+	_show()
+
+
+func _aim(index: int) -> void:
+	if passed or not a.is_finite() or index not in range(8):
+		return
+	var length := span if span > 0. else miles()
+	if length <= 0.:
+		reply = "先点上方的海里数，再用罗盘定向。"
+	else:
+		var dest := a + Vector2.from_angle(PI * index / 4. - PI / 2.) * length
+		if _sheet.contains(dest):
+			_end_at(dest)
+			_locked = true
+			_pick_crossing = false
+			reply = ""
+			_g.sound.play("measure")
+		else:
+			reply = "该方向超出纸面，换个方向或缩短尺长。"
+	_show()
+
+
+func _drop(point: Vector2, screen: Vector2) -> void:
+	_held = false
+	if not point.is_finite():
+		if _second:
+			_end_at(_prior)
+		else:
+			reset()
+		return
+	if _second or screen.distance_to(_start) > 4.:
+		_end_at(point)
+		_locked = valid_pair()
+		if _locked:
+			reply = ""
+			_g.sound.play("measure")
+		elif span > 0.:
+			reply = "针尖超出纸面，换个方向或缩短尺长。"
+	else:
+		_end_at(Vector2.INF)
+	_show()
+
+
+func cancel_drag() -> void:
+	if _held:
+		reset()
+
+
+func input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode in [KEY_R, KEY_ESCAPE]:
+			close()
+		elif event.keycode == KEY_Z and event.ctrl_pressed:
+			action("rule_undo")
+		return
+	if event is InputEventMouseMotion:
+		_g.hud.point(event.position)
+		if a.is_finite() and not _locked and not passed:
+			var p := _at(event.position)
+			if p.is_finite():
+				_end_at(p)
+			elif not _held:
+				_end_at(Vector2.INF)
+		return
+	if not event is InputEventMouseButton:
+		return
+	if event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+		if a.is_finite() and not passed:
+			reset()
+		else:
+			close()
+		return
+	if event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var p := _at(event.position)
+	if not event.pressed:
+		if _held:
+			_drop(p, event.position)
+		return
+	var key: String = _g.hud.hit(event.position)
+	if key != "":
+		action(key)
+	elif p.is_finite() and not passed:
+		if _pick_crossing:
+			_pick_crossing = false
+			_locked = false
+			span = 0.
+			reply = ""
+		_second = a.is_finite() and not _locked
+		if not _second:
+			_start_at(p)
+		_prior = b
+		_held = true
+		_start = event.position
+		_g.sound.play("click")
+
+
+func _circles_ready() -> bool:
+	return _radii.has(RANGE[0]) and _radii.has(RANGE[1])
+
+
+func _trace(circle: bool) -> void:
+	if not locked() or (_circled if circle else _inked):
+		return
+	var path := PackedVector2Array([a, b])
+	if circle:
+		# Store one closed path in miles. The normal page clipper handles seams.
+		path.clear()
+		var steps := clampi(ceili(miles() * TAU * 8.), 64, 512)
+		for i in steps:
+			path.append(a + Vector2.from_angle(TAU * i / steps) * miles())
+		path.append(path[0])
+		_circled = true
+	else:
+		_inked = true
+	_sheet.strokes.append(path)
+	_own_ink += 1
+	if not practice:
+		_g._undo.append({"kind": "ink"})
+		_g._checkpoint()
+	reply = "圆心在 A，半径 %.2f 海里。" % miles() if circle else "两点之间已落墨。"
+	if practice and lesson == 2:
+		var buoy := Vector2.INF
+		if circle and absf(miles() - 2.5) <= .18:
+			for point: Vector2 in RANGE:
+				if point.distance_to(a) <= .13:
+					buoy = point
+		_radii.append(buoy)
+		if _circles_ready():
+			_pick_crossing = true
+			reply = "直接点两圆东侧的交点作为 B，再核对。"
+		elif circle and buoy.is_finite():
+			reply = "一个圆画好了。换另一座浮标，画同样大小的圆。"
+		elif circle:
+			reply = "以浮标为 A，定距 2.5 海里，再画圆。可以撤回重试。"
+	_g.sound.play("draw")
+	_sheet.queue_redraw()
+	_show()
+
+
+func _check_answer() -> void:
+	if passed or not locked():
+		return
+	match lesson:
+		0:
+			passed = absf(b.y) < .26 and absf(b.x - 2.) < .26
+			reply = "从白帆港向东量两海里，留意左下方读数。"
+		1:
+			passed = absf(b.x - SIGHT.x) < .24 and absf(b.y + 1.) < .24
+			reply = "白礁在船南边。从白礁往北量一海里。"
+		2:
+			passed = (
+				b.x > RANGE[0].x
+				and absf(b.distance_to(RANGE[0]) - 2.5) < .21
+				and absf(b.distance_to(RANGE[1]) - 2.5) < .21
+			)
+			reply = "两圆有两个交点。船在浮标东边，选右边那个。"
+	if passed:
+		if lesson == 0:
+			if not _bottle:
+				_bottle = preload("res://game/bottle.gd").new()
+				_g.desk.add_child(_bottle)
+			_bottle.position = _g.desk._on_table(_sheet.pixel(b))
+			_bottle.show()
+		else:
+			_sheet.marker = b
+			_g.desk.arrange(_sheet)
+			# An alternate valid solution still earns the demonstration.
+			if lesson == 2 and not _circles_ready():
+				for center: Vector2 in RANGE:
+					var example := PackedVector2Array()
+					for j in 129:
+						example.append(center + Vector2.from_angle(TAU * j / 128.) * 2.5)
+					_sheet.strokes.append(example)
+				_sheet.queue_redraw()
+		_instrument.hide()
+		reply = ["捞到了！东西方向沿海图的横线量。", "从陆标反推船位，记得把方向倒过来。", "两条线索吻合。你已学会用两个距离定船位。"][lesson]
+		_g.sound.play("dock")
+	else:
+		_g.sound.play("click")
+	_tracing.queue_redraw()
+	_g.desk.redraw()
+	_g.hud.queue_redraw()
+
+
+func action(id: String) -> void:
+	if id.begins_with("length"):
+		_graduation(int(id[-1]))
+		return
+	if id.begins_with("bearing"):
+		_aim(int(id[-1]))
+		return
+	match id:
+		"back", "measure":
+			close()
+		"rule_reset":
+			reset()
+		"rule_base":
+			var start: Vector2 = (
+				[Vector2.ZERO, SIGHT, RANGE[0]][lesson] if practice else _sheet.marker
+			)
+			if _sheet.contains(start) and not passed:
+				_start_at(start)
+		"rule_target":
+			var x: Vector2 = RANGE[1] if practice else _sheet.last_target
+			if _sheet.contains(x) and not passed:
+				_start_at(x)
+		"rule_ink", "rule_circle":
+			_trace(id == "rule_circle")
+		"rule_undo":
+			if _own_ink > 0 and not passed:
+				if practice:
+					_sheet.strokes.pop_back()
+					if lesson == 2:
+						_radii.pop_back()
+				else:
+					_g._undo_last()
+					_g._checkpoint()
+				_own_ink -= 1
+				_sheet.queue_redraw()
+				reset()
+		"rule_trial":
+			_check_answer()
+		"rule_next":
+			if passed:
+				_exercise((lesson + 1) % 3)
+		"rule_place":
+			if locked() and not practice and _g.v.phase == "sailing":
+				var guess := b
+				close()
+				_g._move_piece(guess)
+				_g._refresh()
+		"rule_label":
+			if locked() and not practice:
+				var point := b
+				close()
+				_g._mark_at = point
+				_g.modal = "mark"
+				var box: LineEdit = _g.hud.focus_text
+				box.text = (
+					""
+					if _g.nav.sightings.is_empty() or _g.v.phase != "sailing"
+					else _g.nav.sightings[0].name
+				)
+				box.show()
+				box.grab_focus()
+				box.select_all()
+				_g.hud.queue_redraw()
+
+
+func draw_case(h) -> void:
+	Face.draw(h, self)

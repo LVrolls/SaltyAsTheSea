@@ -43,6 +43,7 @@ func _wash(h, r: Rect2, light: Color, shade: Color) -> void:
 func _deck(h) -> void:
 	var active: bool = h.hover == "decks"
 	var face := Rect2(15, 790, 313, 181)
+	h.hits["measure_card"] = Rect2(29, 926, 285, 34)
 	h.hits["decks"] = Rect2(12, 786, 330, 203)
 	h._box(Rect2(22, 801, 320, 188), SHADE, Color.TRANSPARENT, 14)
 	for i in range(5, 0, -1):
@@ -77,17 +78,21 @@ func _deck(h) -> void:
 	h._line(14, 57, 285, stamp)
 	h._line(14, 60, 285, Color("996035"))
 	h._diamond(Vector2(153, 58), 5, stamp)
-	# Engraved anchor seal.
-	var c := Vector2(38, 32)
-	_coin(h, c, 21., stamp)
-	_rim(h, c, 18., DAWN)
-	_rim(h, c + Vector2(0, -9), 3., CREAM, 2.)
-	h.draw_line(c + Vector2(0, -6), c + Vector2(0, 11), CREAM, 2.5, true)
-	h.draw_line(c + Vector2(-7, -3), c + Vector2(7, -3), CREAM, 2., true)
-	h.draw_arc(c, 11., .19, PI - .19, 16, CREAM, 2., true)
-	for s in [-1, 1]:
-		h._diamond(c + Vector2(11 * s, 3), 3, CREAM)
-	h._type(66, 41, h.v.event_title, 24, stamp, 125, 0, true)
+	# The compass shows the reported drift, never the course or the ship's position.
+	var hint: String = h.g.nav.hint
+	var current := hint.get_slice(" · ", 0)
+	var direction: int = h.HEADINGS.find(current.left(-2))
+	if direction >= 0 and current.right(2) in ["缓流", "急流"]:
+		_flow(h, direction, current.ends_with("急流"))
+		var title: String = h.v.event_title
+		if hint.contains("引水员领过旧河道"):
+			title += " · 旧河道"
+		h._type(68, 29, title, 18, stamp, 122, 0, true)
+		h._type(68, 51, "上段", 16, INK, 33, 0, true)
+		h._type(106, 51, current, 20, OXIDE, 84, 0, true)
+	else:
+		_anchor(h, stamp)
+		h._type(66, 41, h.v.event_title, 24, stamp, 125, 0, true)
 	# Fold-over tab, deliberately proud of the card edge.
 	h.draw_colored_polygon([Vector2(313, 46), Vector2(322, 49), Vector2(313, 55)], INK)
 	h._box(Rect2(194, 17, 128, 34), SHADE, Color.TRANSPARENT, 3)
@@ -98,50 +103,116 @@ func _deck(h) -> void:
 	h._type(205, 38, "翻看牌堆", 17, CREAM, 84, 0, true)
 	for x in [290, 295]:
 		h.draw_polyline([Vector2(x, 26), Vector2(x + 5, 31), Vector2(x, 36)], DAWN, 2., true)
-	_rows(h, h.g.nav.hint, 83, INK)
-	h._line(18, 114, 119, Color("93633091"))
-	h._line(176, 114, 119, Color("93633091"))
-	h.draw_polyline(
-		[
-			Vector2(143, 114),
-			Vector2(151, 109),
-			Vector2(162, 109),
-			Vector2(170, 114),
-			Vector2(162, 119),
-			Vector2(151, 119),
-			Vector2(143, 114)
-		],
-		TEAL,
-		1.5,
-		true
-	)
-	_coin(h, Vector2(156.5, 114), 4., TEAL)
-	_coin(h, Vector2(157.5, 113), 1., CREAM)
-	var observation: String = h.g.story.sight if h.g.story.sight != "" else h.v.event_text
-	if h.g.action_result != "" and h.g.story.sight == "":
-		observation = h.g.action_result
-	_rows(h, observation, 140, TEAL)
+	_lookout(h, hint.get_slice(" · ", 1) if hint.contains(" · ") else hint)
+	_observation(h)
+	_scale(h)
 	h.draw_set_transform(Vector2.ZERO)
 
 
-func _rows(h, text: String, y: int, color: Color) -> void:
-	# Aim for two balanced lines, reducing the font only on very long sightings.
-	var font: Font = h.BODY
-	var width := 275.
-	var split := text.length()
-	if font.get_string_size(text, 0, -1, 17).x > width:
-		split = ceili(text.length() * .5)
-		for i in range(1, text.length() - 1):
-			if "，。·；".contains(text[i]) and abs(i - split) < 4:
-				split = i if text[i] == "·" else i + 1
-				break
-		while split < text.length() and "，。！？".contains(text[split]):
-			split += 1
+func _anchor(h, stamp: Color) -> void:
+	# Engraved anchor seal.
+	var c := Vector2(38, 32)
+	_coin(h, c, 21., stamp)
+	_rim(h, c, 18., DAWN)
+	_rim(h, c + Vector2(0, -9), 3., CREAM, 2.)
+	h.draw_line(c + Vector2(0, -6), c + Vector2(0, 11), CREAM, 2.5, true)
+	h.draw_line(c + Vector2(-7, -3), c + Vector2(7, -3), CREAM, 2., true)
+	h.draw_arc(c, 11., .19, PI - .19, 16, CREAM, 2., true)
+	for s in [-1, 1]:
+		h._diamond(c + Vector2(11 * s, 3), 3, CREAM)
+
+
+func _flow(h, direction: int, swift: bool) -> void:
+	var c := Vector2(39, 33)
+	var ink := OXIDE if swift else TEAL
+	_coin(h, c, 23., ink)
+	_rim(h, c, 21., BRASS, 1.5)
+	for i in 16:
+		var spoke := Vector2.from_angle(i * PI / 8.)
+		h.draw_line(c + spoke * (16 if i % 4 == 0 else 18), c + spoke * 20., DAWN, 1., true)
+	var u := Vector2.from_angle(direction * PI / 4.)
+	var v := u.orthogonal()
+	var tail := c - u * 14.
+	var tip := c + u * 17.
+	h.draw_line(tail, c + u * 5., CREAM, 4., true)
+	for side in [-1, 1]:
+		var wing: Vector2 = v * side
+		h.draw_colored_polygon(
+			[tip, c - u * 2. + wing * 10., c + u * 2.], CREAM if side == 1 else BRASS
+		)
+		for k in 2:
+			var barb := tail + u * (4. + k * 5.)
+			h.draw_line(barb, barb - u * 4. + wing * 5., DAWN, 2., true)
+
+
+func _lookout(h, report: String) -> void:
+	var label := "现在可见"
+	var color := TEAL
+	var clue := report.trim_suffix("。").trim_prefix("引水员领过旧河道，")
+	if clue.begins_with("途中见"):
+		label = "途中见"
+		color = OXIDE
+		clue = clue.trim_prefix("途中见")
+	elif clue.begins_with("未见陆地，"):
+		label = "未见陆地"
+		color = Color("684a34")
+		clue = clue.trim_prefix("未见陆地，")
+	elif clue.contains("海界"):
+		label = "海界"
+		color = OXIDE
+	elif clue.begins_with("已抵") or clue.begins_with("引水员领回"):
+		label = "到港"
+		clue = clue.replace("引水员领回", "已回")
+	elif clue == "已过故乡西岸":
+		label = "引水员"
+	elif h.v.event_key == "start":
+		label = "白帆港"
+	h._box(Rect2(15, 65, 75, 26), color, Color.TRANSPARENT, 2)
+	h._center(Rect2(15, 65, 75, 26), label, 16, CREAM, true)
+	h._type(97, 85, clue, 19, INK, 202, 0, true)
+	h._line(15, 96, 283, Color("99603599"))
+
+
+func _observation(h) -> void:
+	var sight: String = h.g.story.sight
+	if not sight.is_empty():
+		h._box(Rect2(15, 101, 75, 33), Color("fff5c075"), TEAL, 2, 2)
+		h._type(46, 124, "观测", 17, TEAL, 39, 0, true)
+		var eye := Vector2(31, 117)
+		for side in [-1, 1]:
+			h.draw_polyline(
+				[
+					eye + Vector2(-10, 0),
+					eye + Vector2(-4, 5 * side),
+					eye + Vector2(4, 5 * side),
+					eye + Vector2(10, 0)
+				],
+				TEAL,
+				1.5,
+				true
+			)
+		_coin(h, eye, 3., TEAL)
+		h._type(97, 114, sight.get_slice(" · ", 0), 17, TEAL, 202)
+		h._type(97, 134, sight.get_slice(" · ", 1), 17, TEAL, 202)
 	else:
-		y += 9
-	h._type(19, y, text.left(split).strip_edges(), 17, color, width)
-	if split < text.length():
-		h._type(19, y + 21, text.substr(split).strip_edges(), 17, color, width)
+		var note: String = h.g.action_result if h.g.action_result != "" else h.v.event_text
+		h._type(15, 124, note.trim_suffix("。"), 17, INK, 283, 1)
+
+
+func _scale(h) -> void:
+	# Printed scale, inside the original deck face. The strip doubles as a handle for the ruler.
+	h._box(
+		Rect2(14, 140, 285, 29), TEAL.lightened(.16) if h.hover == "measure_card" else TEAL, INK, 3
+	)
+	for x in [20, 260]:
+		for i in 7:
+			var point := Vector2(x + i * 5, 144)
+			h.draw_line(point, point + Vector2.DOWN * (11 if i % 3 == 0 else 6), BRASS, 1.5, true)
+		h._line(x, 162, 30, BRASS)
+	h._box(Rect2(65, 144, 24, 21), DAWN, INK, 3)
+	h._center(Rect2(65, 144, 24, 21), "R", 16, TEAL, true)
+	var tip := "量距  ·  点海图摆船" if h.g.story.pending else "量距  ·  航后摆船"
+	h._type(96, 161, tip, 17, CREAM, 158, 0, true)
 
 
 func _prompt(h, port: bool, ready: bool) -> String:
