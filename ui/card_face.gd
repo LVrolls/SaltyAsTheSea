@@ -21,11 +21,65 @@ static func draw_cards(h) -> void:
 		if can and not h.as_hand:
 			h.hits[id] = Rect2(pos.x, 732, 215, 244)
 		h.draw_set_transform(pos - (Vector2(35, 745) if h.as_hand else Vector2.ZERO))
+		if data.kind == "机缘" and data.used:
+			_empty_slot(h, data.title)
+			continue
 		var band: Color = BANDS[data.kind]
 		_print(h, data, band, over, can)
 		if not can:
 			_seal(h, _reason(h.v, data))
 	h.draw_set_transform(Vector2.ZERO)
+
+
+# The lining is visible only after an opportunity leaves the hand. Keep the
+# regular paper and reason stamp for cards the captain can still inspect.
+static func _empty_slot(h, title: String) -> void:
+	var rect := Rect2(0, 0, 215, 231)
+	var stitch := Color("da9756")
+	h._box(rect, Color("974127"), Color("371612"), 12, 2)
+	h._box(rect.grow(-4), Color("351619"), Color("cd804a"), 9, 1)
+	_wash(h, rect.grow(-8), Color("32131b"), Color("742523"))
+	if _grain:
+		h.draw_texture_rect(_grain, Rect2(10, 10, 195, 210), false)
+	for x in [15, 200]:
+		h.draw_dashed_line(Vector2(x, 24), Vector2(x, 207), stitch, 2, 7)
+		for y in [16, 215]:
+			h._diamond(Vector2(x, y), 5, FOIL)
+			h._diamond(Vector2(x, y), 2, GILT)
+	for y in [16, 215]:
+		h.draw_dashed_line(Vector2(24, y), Vector2(191, y), stitch, 2, 7)
+	_shell_seal(h)
+	h._type(20, 129, title, 23, GILT, 175, 1, true)
+	h._type(20, 164, "已入弃牌堆", 28, Color("fff5d4"), 175, 1, true)
+	h._box(Rect2(65, 177, 31, 29), Color("f1c077"), GILT, 5, 2)
+	h._type(65, 199, "D", 22, Color("44201a"), 31, 1, true)
+	h._type(101, 199, "翻看", 22, GILT, 53, 1, true)
+
+
+static func _shell_seal(h) -> void:
+	var center := Vector2(107.5, 63)
+	for side in [-1, 1]:
+		var d := Vector2(side, 0)
+		h.draw_line(center + d * 39, center + d * 79, FOIL, 1.6, true)
+		h._diamond(center + d * 67, 5, FOIL)
+		h._diamond(center + d * 67, 2, GILT)
+	# Pressed vermilion wax with a fluted shell and pearl.
+	h.draw_circle(center + Vector2(0, 3), 38, Color("230d10"), true, -1, true)
+	h.draw_circle(center, 37, Color("ad321f"), true, -1, true)
+	h.draw_arc(center, 36, 0, TAU, 60, Color("e07341"), 2.5, true)
+	h.draw_circle(center, 31, Color("7b201a"), true, -1, true)
+	h.draw_arc(center, 30, 0, TAU, 56, FOIL, 1.5, true)
+	var foot := center + Vector2(0, 14)
+	for i in range(-3, 4):
+		var d := Vector2.from_angle(-PI * .5 + i * .34)
+		var p := foot + d * (31 - i * i)
+		var side := d.orthogonal() * (4.6 - absf(i) * .5)
+		h.draw_colored_polygon([foot, p + side, p - side], FOIL)
+		h.draw_circle(p, side.length(), FOIL, true, -1, true)
+		h.draw_line(foot, p, GILT, 1.7, true)
+	h.draw_circle(foot, 8, Color("7b201a"), true, -1, true)
+	h.draw_circle(foot, 6, GILT, true, -1, true)
+	h.draw_circle(foot - Vector2(2, 2), 2.5, Color.WHITE, true, -1, true)
 
 
 # Blend from top to bottom without changing the atlas material.
@@ -231,7 +285,7 @@ static func _print(h, data: Dictionary, band: Color, over: bool, can: bool) -> v
 	var y := 193 - (count - 1) * spacing * .5
 	var font_size := 27 if count == 1 else (22 if count == 2 else 19)
 	for line in lines:
-		h._type(10, y, line, font_size, INK, 195, 1, count == 1)
+		h._type(15, y, line, font_size, INK, 185, 1, count == 1)
 		y += spacing
 	if data.rate > 0:
 		var guaranteed: bool = data.rate == 100
@@ -278,6 +332,8 @@ static func draw_groups(h) -> void:
 		var keys: Array = [[0, 1], [2], [3, 4]][i]
 		if h.g.hand._active in keys:
 			continue
+		if i == 1 and h.v.cards[2].used:
+			keys = []
 		var center: int = [522, 800, 1078][i]
 		var title: String = ["基础手牌", "机缘牌", "港口与永久"][i]
 		var width: int = 21 * title.length() + 30 * keys.size() + 13

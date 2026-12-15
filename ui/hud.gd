@@ -369,6 +369,7 @@ func _river() -> void:
 	_tab("measure", Rect2(1415, 385, 192, 58), "领航练习  R", Color("83602b"), 19)
 	_tab("stamp", Rect2(1415, 457, 192, 58), "木刻印匣  P", Color("2f534a"), 19)
 	_tab("atlas", Rect2(1415, 529, 192, 58), "九海图册  M", Color("315163"), 19)
+	_tab("try_decks", Rect2(1415, 601, 192, 58), "试翻牌  D", Color("834128"), 20)
 	_slip(Rect2(210, 848, 1180, 135))
 	_face(who, Rect2(232, 867, 96, 96))
 	_type(357, 903, Story.PEOPLE[who], 26, INK, 150, 0, true)
@@ -660,7 +661,7 @@ func _sailing() -> void:
 	_tag(591, "行动记录")
 	_wrap(1200, 631, g.message, 18, WHITE, 335)
 	_type(1200, 711, CREW[g.crew], 19, DIM, 121, 0, true)
-	_tab("decks", Rect2(1300, 679, 106, 47), "牌堆", Color("77452b"), 17)
+	_tab("decks", Rect2(1300, 679, 106, 47), "牌匣  D", Color("77452b"), 17)
 	_tab("stores", Rect2(1414, 679, 122, 47), "交易  E", Color("21615c"), 17)
 	var advice := "打出一张消耗行动点的牌才能航行。"
 	if g.nav.port != "":
@@ -711,7 +712,7 @@ func _modal() -> void:
 		"ship":
 			g.yard.draw_case(self)
 		"decks":
-			_decks()
+			g.deck.draw(self)
 		"talk":
 			_dialogue()
 		"people":
@@ -771,8 +772,9 @@ func _modal() -> void:
 			preload("res://ui/captains_log.gd").draw(self)
 		"help":
 			_panel("航海手册", "滚轮或 Tab 切换视角   /   右键拖动抬头环顾   /   G 看船模   /   H 隐藏界面   /   F11 全屏")
-			_button("rule_lesson", Rect2(672, 194, 282, 49), "领航练习  ·  不存档", true, "paper", 19)
-			_button("practice", Rect2(971, 194, 285, 49), "试推筹码  ·  不存档", true, "paper", 19)
+			_button("rule_lesson", Rect2(727, 194, 259, 49), "领航练习  ·  不存档", true, "paper", 19)
+			_button("practice", Rect2(1001, 194, 255, 49), "试推筹码  ·  不存档", true, "paper", 19)
+			_button("try_decks", Rect2(512, 194, 200, 49), "试翻牌  ·  不存档", true, "paper", 19)
 			_button("preview", Rect2(341, 766, 286, 56), "预览昼夜与海怪", true, "chosen", 20)
 			_button(
 				"soft_light",
@@ -790,7 +792,7 @@ func _modal() -> void:
 				["落子", "先点纸面摆船，再选目标。可拖动船棋改判，实际的船不会跟着棋子走。"],
 				["绘图", "按 P 打开木刻印匣。图章和棋子都能从盒里拖到海图上，手稿跨航次保留。"],
 				["跨页", "按 M 打开九图。航至页边可翻到相邻页，目标距船棋仍受航程限制。"],
-				["交易", "按 E 打开交易盘。从左下拖筹码换牌，打出后释放舱位。点左下遭遇卡看弃牌。"],
+				["交易", "按 E 打开交易盘。从左下拖筹码换牌，打出后释放舱位。按 D 查本航次弃牌。"],
 				["正本", "真正驶入外海后，打开「人物」找弥拉领任务，找鲁克换大船。"]
 			]
 			for i in tips.size():
@@ -815,47 +817,6 @@ func _modal() -> void:
 				true,
 				"action"
 			)
-
-
-func _decks() -> void:
-	_panel("船长的牌堆", "每回合发两枚行动筹码。基础牌冷却后回手，机缘牌每段航行后重抽。")
-	var labels := ["当前遭遇", "机缘牌堆", "弃牌堆  ·  %d" % v.discards.size()]
-	for i in 3:
-		var x := 344 + i * 308
-		for k in range(4, -1, -1):
-			_box(
-				Rect2(x + k * 2, 340 + k * 3, 275, 324),
-				PAPER if k == 0 else Color("be9559"),
-				Color("724b29"),
-				11,
-				2
-			)
-		_box(Rect2(x + 8, 348, 259, 308), Color.TRANSPARENT, EDGE, 6)
-		_center(Rect2(x + 10, 360, 255, 40), labels[i], 22, INK, true)
-		_line(x + 23, 411, 229)
-		if i == 0:
-			_type(x + 21, 455, v.event_title, 23, RED, 235, 1, true)
-			_wrap(x + 24, 494, v.event_text, 17, INK, 226)
-			_wrap(x + 24, 571, g.nav.hint, 17, SEA, 226)
-		elif i == 1:
-			draw_texture_rect(EMBLEM, Rect2(x + 81, 426, 113, 113), false)
-			_wrap(x + 25, 578, "下一张由沿途遭遇决定。本回合的牌在用完或换牌时进入弃牌堆。", 16, INK, 225)
-		else:
-			if v.discards.is_empty():
-				_center(Rect2(x + 10, 468, 255, 91), "尚无弃牌", 20, RED)
-			for j in 6:
-				var n: int = v.discards.size() - 1 - 6 * g.discard_page - j
-				if n >= 0:
-					_type(x + 25, 450 + 35 * j, "%02d   %s" % [n + 1, v.discards[n]], 18, INK, 222)
-	_button("newer_cards", Rect2(957, 689, 130, 44), "较新", g.discard_page > 0, "quiet", 17)
-	_button(
-		"older_cards",
-		Rect2(1096, 689, 130, 44),
-		"较早",
-		(g.discard_page + 1) * 6 < v.discards.size(),
-		"quiet",
-		17
-	)
 
 
 func _panel(title: String, sub: String) -> void:

@@ -37,6 +37,8 @@ const VOYAGE := [
 	"stores",
 	"guard",
 	"discards",
+	"slips",
+	"draw_clue",
 	"_journal_turn",
 	"_at_port"
 ]
@@ -135,7 +137,16 @@ func read(voyage, nav, chart) -> Dictionary:
 		return data
 	# v0.4.0 used the same envelope but kept no stores or discard history.
 	if data.get("voyage") is Dictionary:
-		data.voyage.merge({"stores": [0, 0, 0], "guard": false, "discards": []})
+		var v: Dictionary = data.voyage
+		if not v.has("discards") and not v.has("stores") and not v.has("guard"):
+			v.slips = []
+		v.merge({"stores": [0, 0, 0], "guard": false, "discards": [], "draw_clue": ""})
+		# Later saves kept titles alone. No current observation can recover
+		# the source or outcome of an earlier card, even with the same title.
+		if not v.has("slips") and v.discards is Array:
+			v.slips = []
+			for _title in v.discards:
+				v.slips.append({})
 	if not _valid(data, voyage, nav, chart):
 		return {"error": "存档数据无效。"}
 	# A prior in-flight checkpoint may have shared the route. Let the next
@@ -283,6 +294,8 @@ static func _valid_voyage(v: Dictionary, voyage) -> bool:
 		or v.ap > 2
 		or v.stores.size() != 3
 		or v.discards.size() > v.turn
+		or v.slips.size() != v.discards.size()
+		or v.draw_clue.length() > 128
 	):
 		return false
 	var occupied: int = v.loot
@@ -301,6 +314,7 @@ static func _valid_voyage(v: Dictionary, voyage) -> bool:
 			and v.loot == 0
 			and v.stores == [0, 0, 0]
 			and v.discards.is_empty()
+			and v.draw_clue.is_empty()
 		)
 	if v.turn == 0 or v.hull == 0 or (v.food == 0 and not v._at_port) or v.cards.size() != 5:
 		return false
@@ -341,6 +355,45 @@ static func _valid_voyage(v: Dictionary, voyage) -> bool:
 			titles[voyage.DEFINITIONS[key][0]] = true
 	for title in v.discards:
 		if not title is String or not titles.has(title):
+			return false
+	return _valid_slips(v, voyage)
+
+
+static func _valid_slips(v: Dictionary, voyage) -> bool:
+	# A legacy run may lack its first few draws. Once recording starts,
+	# every completed hand contributes one opportunity, including repeats.
+	var last: int = v.turn if v.cards[2].used else v.turn - 1
+	var known := false
+	for i in v.slips.size():
+		var slip = v.slips[i]
+		if not slip is Dictionary:
+			return false
+		if slip.is_empty():
+			if known:
+				return false
+			continue
+		known = true
+		if (
+			slip.size() != 6
+			or not slip.get("turn") is int
+			or slip.turn != last - v.slips.size() + i + 1
+			or not slip.get("event") is String
+			or not voyage.EVENTS.has(slip.event)
+			or (slip.turn == 1) != (slip.event == "start")
+			or not slip.get("key") is String
+			or slip.key not in voyage.EVENTS[slip.event][3]
+			or voyage.DEFINITIONS[slip.key][0] != v.discards[i]
+			or not slip.get("played") is bool
+			or not slip.get("detail") is String
+			or slip.detail.length() > 128
+			or slip.played == slip.detail.is_empty()
+			or not slip.get("clue") is String
+			or slip.clue.length() > 128
+		):
+			return false
+		if slip.played and not slip.detail.begins_with(v.discards[i]):
+			return false
+		if slip.turn == v.turn and (not slip.played or slip.event != v.event_key):
 			return false
 	return true
 

@@ -19,9 +19,28 @@ const TRAY_SHADER := """
 shader_type spatial;
 render_mode unshaded, cull_disabled;
 uniform float highlight = 0.;
+uniform float elapsed = .5;
+varying float flash;
 varying vec3 point;
 void vertex() {
 	point = VERTEX;
+	flash = 0.;
+	// UV stores the piece's hinge in tray space. UV2.x selects lift or drop.
+	if (abs(UV2.x) > .5) {
+		float t = max(0., elapsed - UV2.y);
+		bool drop = UV2.x > 0.;
+		float lift_end = UV2.x < -1.5 ? .16 : .297;
+		float flight = drop ? 1. - smoothstep(.035,.255,t) : smoothstep(.025,lift_end,t);
+		float bounce = drop ? .19 * sin(3.14159 * smoothstep(.255,.37,t)) : 0.;
+		float lift = flight + bounce;
+		float angle = lift * (drop ? .34 : -.40);
+		float size = 1. - smoothstep(.36,1.,flight) + .11 * sin(3.14159 * flight);
+		vec2 d = VERTEX.xy - UV;
+		VERTEX.xy = UV + size * mat2(vec2(cos(angle),sin(angle)),vec2(-sin(angle),cos(angle))) * d;
+		VERTEX.xy += vec2(drop ? 7. : -7., 14.) * lift;
+		VERTEX.z += lift * 8.;
+		flash = .26 * (drop ? (1. - smoothstep(.25,.42,t)) : smoothstep(0.,.08,t));
+	}
 }
 void fragment() {
 	vec2 p = vec2(800. + point.x, 500. - point.y);
@@ -43,13 +62,15 @@ void fragment() {
 		c *= .98 + .115*glint + .06*fleck;
 	}
 	c *= vec3(.99,.98,.95) + lamp * vec3(.09,.06,.03) + highlight;
-	ALBEDO = c;
+	ALBEDO = c + flash * (c + vec3(.12,.07,.025));
 }
 """
 var _camera: Camera3D
 var _batch := SurfaceTool.new()
 var _finish := ShaderMaterial.new()
-var _lit: ShaderMaterial
+var _age: Array[float] = []
+var _pivot := Vector2.ZERO
+var _motion := Vector2.ZERO
 var _slots: Array[MeshInstance3D] = []
 var _texts: Array[Label3D] = []
 var _values: Array = []
@@ -63,8 +84,7 @@ func setup(camera: Camera3D) -> void:
 	var shader := Shader.new()
 	shader.code = TRAY_SHADER
 	_finish.shader = shader
-	_lit = _finish.duplicate() as ShaderMaterial
-	_lit.set_shader_parameter("highlight", .18)
+	set_process(false)
 	anchor_to_lens()
 	_start()
 	var bounds := Rect2(264, 9, 1020, 136)
@@ -86,6 +106,8 @@ func setup(camera: Camera3D) -> void:
 	_end(_part("Walnut"))
 	for i in IDS.size():
 		_slots.append(_part(IDS[i]))
+		_slots[i].material_override = _finish.duplicate()
+		_age.append(.5)
 		_values.append(Vector2i(-1, -1))
 		var text := Label3D.new()
 		text.font = FACE
@@ -132,7 +154,8 @@ func point(id: String) -> void:
 	for i: int in [old, idx]:
 		if i >= 0 and i < _slots.size():
 			_slots[i].position.y = 1.5 if i == idx else 0.
-			_slots[i].material_override = _lit if i == idx else _finish
+			var material := _slots[i].material_override as ShaderMaterial
+			material.set_shader_parameter("highlight", .18 if i == idx else 0.)
 			_texts[i].modulate = Color("861f0c") if i == idx else Color("301e17")
 
 
@@ -158,14 +181,47 @@ func sync(
 	for i in _slots.size():
 		if counts[i] == _values[i] and (i != 2 or (reserved == _reserved and in_port == _in_port)):
 			continue
+		var previous: Vector2i = _values[i]
+		var held := _reserved
 		if i == 2:
 			_reserved = reserved
 			_in_port = in_port
 		_values[i] = counts[i]
-		_rebuild(i, counts[i].x, counts[i].y)
+		var animate: bool = (
+			previous.x >= 0 and (previous != counts[i] or (i == 2 and held != reserved))
+		)
+		_rebuild(
+			i,
+			counts[i].x,
+			counts[i].y,
+			previous.x if animate else counts[i].x,
+			held if animate else reserved
+		)
+		_age[i] = 0. if animate else .5
+		var material := _slots[i].material_override as ShaderMaterial
+		material.set_shader_parameter("elapsed", _age[i])
+		if animate:
+			set_process(true)
 
 
-func _rebuild(i: int, num: int, maximum: int) -> void:
+func _process(delta: float) -> void:
+	var active := false
+	for i in _age.size():
+		if _age[i] >= .5:
+			continue
+		_age[i] = minf(.5, _age[i] + delta)
+		var material := _slots[i].material_override as ShaderMaterial
+		material.set_shader_parameter("elapsed", _age[i])
+		active = active or _age[i] < .5
+	set_process(active)
+
+
+func _move_piece(p: Vector2, direction: int = 0, index: int = 0) -> void:
+	_pivot = Vector2(p.x - 800., 500. - p.y)
+	_motion = Vector2(direction, .021 * (index % 4))
+
+
+func _rebuild(i: int, num: int, maximum: int, before: int, held: int) -> void:
 	_start()
 	var r := slot_rect(IDS[i])
 	var x := r.get_center().x + (3.5 if i == 0 else -3.5 if i == 4 else 0.)
@@ -203,10 +259,11 @@ func _rebuild(i: int, num: int, maximum: int) -> void:
 	var center := Vector2(r.get_center().x, 95.)
 	match i:
 		3:
-			_coins(center, num)
+			_coins(center, num, before)
 		4:
 			for j in 2:
-				_gem(center + Vector2((j - .5) * 52., 0), j < num)
+				var p := center + Vector2((j - .5) * 53., 0)
+				_gem(p, j < num, j < before, j)
 		_:
 			var total := clampi(maximum, 1, 72)
 			var rows := maxi(2, ceili(total / (12. if i == 2 else 7.)))
@@ -214,14 +271,31 @@ func _rebuild(i: int, num: int, maximum: int) -> void:
 			var pitch := minf((r.size.x - 15) / cols, 61. / rows * 1.46)
 			var spacing := 64. / rows
 			var radius := minf(pitch * .45, spacing * .465)
+			if i == 0:
+				radius = minf(spacing * .49, pitch * .365)
 			for j in total:
 				var dx: float = (j % cols - (cols - 1) * .5) * pitch
 				var dy: float = (floori(float(j) / cols) - (rows - 1) * .5) * spacing
 				var p := center + Vector2(dx, dy)
 				if i == 2:
-					_crate(p, radius, j < num, j >= num and j < num + _reserved)
+					var now := 2 if j < num else 1 if j < num + _reserved else 0
+					var old := 2 if j < before else 1 if j < before + held else 0
+					if old != now:
+						# Lift the old piece clear before its replacement lands.
+						_move_piece(p, -2, j)
+						_crate(p, radius, old)
+					_move_piece(p, 1 if now != old else 0, j)
+					_crate(p, radius, now)
 				else:
-					_chip(p, radius, i, j < num)
+					_socket(p, radius, i)
+					var change := int(j < num) - int(j < before)
+					_move_piece(p, change, j)
+					if j < maxi(num, before):
+						if i == 0:
+							_planks(p, radius, j)
+						else:
+							_sack(p, radius, j)
+				_move_piece(Vector2.ZERO)
 	_end(_slots[i])
 
 
@@ -240,6 +314,8 @@ func _v(p: Vector2, z: float) -> Vector3:
 
 
 func _tri(a: Vector3, b: Vector3, c: Vector3, tint: Color) -> void:
+	_batch.set_uv(_pivot)
+	_batch.set_uv2(_motion)
 	_batch.set_color(tint)
 	_batch.add_vertex(a)
 	_batch.add_vertex(b)
@@ -298,9 +374,9 @@ func _turn(
 		_tri(_v(p, hi), t, u, cap)
 
 
-func _crate(p: Vector2, r: float, loaded: bool, reserved: bool) -> void:
+func _crate(p: Vector2, r: float, kind: int) -> void:
 	var bounds := Rect2(p - Vector2.ONE * r, Vector2.ONE * 2. * r)
-	if loaded or reserved:
+	if kind != 0:
 		_board(
 			Rect2(bounds.position + Vector2(1.55, 2.65), bounds.size),
 			3.26,
@@ -310,13 +386,13 @@ func _crate(p: Vector2, r: float, loaded: bool, reserved: bool) -> void:
 		)
 	_board(bounds, 3.35, 3.86, Color("62817a"), r * .19)
 	_board(bounds.grow(-1.4), 3.9, 4.12, DARK, r * .15)
-	if reserved:
+	if kind == 1:
 		_board(bounds, 4.2, 7.9, Color("176587"), r * .18)
 		_board(bounds.grow(-1.4), 8., 8.36, Color("37afc7"), r * .12)
 		_line(p - Vector2.RIGHT * r * .55, p + Vector2.RIGHT * r * .55, r * .19, 8.6, Color.WHITE)
 		_line(p - Vector2.UP * r * .55, p + Vector2.UP * r * .55, r * .19, 8.6, Color.WHITE)
 		return
-	if not loaded:
+	if kind == 0:
 		# Free spaces carry the same red, ivory and brass chip as the exchange.
 		_turn(p + Vector2(1, 2), 4.13, 4.22, r, r, Color("521510"), Color("62150d"), 20)
 		_turn(p, 4.23, 6., r, r, Color("641b10"), SHINE, 24)
@@ -328,65 +404,116 @@ func _crate(p: Vector2, r: float, loaded: bool, reserved: bool) -> void:
 		_line(p - Vector2.RIGHT * .34 * r, p + Vector2.RIGHT * .34 * r, .44 * r, 7.2, GOLD)
 		_line(p - Vector2.UP * .18 * r, p + Vector2.UP * .18 * r, .11 * r, 7.4, SHADE)
 		return
-	_board(bounds, 4.2, 7.9, Color("925324"), r * .18)
-	_board(bounds.grow(-1.3), 8., 8.32, Color("f5b44d"), r * .12)
-	_board(bounds.grow(-r * .31), 8.4, 8.7, Color("ac5624"), r * .09)
-	for side: float in [-1., 1.]:
-		var v := Vector2(side, 1) * r * .71
-		_line(p - v, p + v, r * .19, 8.88, GOLD)
-	for side: float in [-1., 1.]:
-		var v := Vector2(side * .72, .73) * r
-		_line(p - v, p - v * .89, 1.85, 9.1, SHINE)
+	var x := Vector2.RIGHT * r
+	var y := Vector2.DOWN * r
+	var lid := p - y * .17 - x * .045
+	_timber(lid, x * .91, y * .76, 6., r * .4, Color("d48239"))
+	_timber(lid, x * .73, y * .59, 7.1, r * .08, Color("934222"))
+	for side in [-1., 1.]:
+		var beam: Vector2 = x * side * .73 + y * .61
+		_line(lid - beam, lid + beam, r * .205, 7.45, Color("ffc269"))
+		for dx in [-1., 1.]:
+			var cap: Vector2 = lid + x * .73 * dx + y * .59 * side
+			_timber(cap, x * .165, y * .166, 8.6, r * .08, Color("f3b257"))
+			_turn(cap, 8.7, 9., r * .085, r * .071, SHADE, Color("67371a"), 6)
 
 
-func _chip(p: Vector2, r: float, i: int, full: bool) -> void:
-	if full:
-		_turn(p + Vector2(1.5, 2.7), 3.26, 3.3, r, r, Color("071a21"), Color("071a21"))
-	_turn(p, 3.32, 3.8, r, r * .9, Color("58756f"), DARK)
-	if not full:
-		return
-	var body := Color("ad2820") if i == 0 else Color("456c2c")
-	var top := Color("c83222") if i == 0 else Color("608232")
-	_turn(p + Vector2(1, 2), 3.86, 4., r, r, body.darkened(.53), body.darkened(.53))
-	_turn(p + Vector2(.5, .8), 4.1, 5.2, r, r, body, body)
-	_turn(p, 5.3, 7., r, r * .98, body, body)
-	_turn(p, 7., 8.2, r * .97, r * .84, GOLD, top)
-	for k in 6:
-		var d := Vector2.from_angle((k + .5) * PI / 3.) * r
-		_line(p + d * .74, p + d * .96, r * .24, 8.42, SHINE)
+func _socket(p: Vector2, r: float, i: int) -> void:
 	if i == 0:
-		# Enamel shield with a painted keel.
-		var a := p + Vector2(-.42, -.43) * r
-		var b := p + Vector2(.42, -.43) * r
-		var bow := p + Vector2.DOWN * r * .55
-		_quad(
-			_v(a, 8.6),
-			_v(b, 8.6),
-			_v(b + Vector2.DOWN * r * .61, 8.6),
-			_v(a + Vector2.DOWN * r * .61, 8.6),
-			SHINE
-		)
-		_tri(
-			_v(bow, 8.6),
-			_v(b + Vector2.DOWN * r * .61, 8.6),
-			_v(a + Vector2.DOWN * r * .61, 8.6),
-			SHINE
-		)
-		_line(p - Vector2.DOWN * r * .34, bow - Vector2.DOWN * r * .09, r * .16, 8.89, body)
+		var rect := Rect2(p - Vector2(1.23, .77) * r, Vector2(2.46, 1.54) * r)
+		_board(rect, 3.3, 3.6, Color("3a5b54"), 2.)
+		_board(rect.grow(-1.2), 3.65, 3.8, DARK, 1.5)
 	else:
-		_line(p + Vector2.DOWN * r * .57, p - Vector2.DOWN * r * .56, r * .13, 8.5, SHINE)
-		for row in 3:
-			var stem := p + Vector2.DOWN * r * (row * .24 - .23)
-			for side: float in [-1., 1.]:
-				_line(stem, stem + Vector2(.33 * side, -.25) * r, r * .15, 8.72, SHINE)
+		_turn(
+			p + Vector2.DOWN * r * .16, 3.3, 3.8, r * .82, r * .73, Color("35524b"), DARK, 12, 1.06
+		)
 
 
-func _gem(p: Vector2, full: bool) -> void:
+# A square-cut timber with a shaded end, front face and a thin planed bevel.
+func _timber(p: Vector2, x: Vector2, y: Vector2, z: float, depth: float, wood: Color) -> void:
+	var a := p - x - y
+	var b := p + x - y
+	var c := p + x + y
+	var d := p - x + y
+	var drop := Vector2(.38, 1.) * depth
+	_quad(_v(a, z), _v(b, z), _v(c, z), _v(d, z), wood)
+	_quad(_v(c, z), _v(d, z), _v(d + drop, z - 1.), _v(c + drop, z - 1.), wood.darkened(.52))
+	_quad(_v(b, z), _v(c, z), _v(c + drop, z - 1.), _v(b + drop, z - 1.), wood.darkened(.33))
+	_line(a, b, 1., z + .05, wood.lightened(.5))
+	_line(d, c, .8, z + .05, wood.darkened(.18))
+
+
+func _planks(p: Vector2, r: float, j: int) -> void:
+	# Two cut planks, cinched with iron straps and pinned in brass.
+	var x := Vector2.from_angle(-.15 + .047 * (j % 3)) * r
+	var y := -x.orthogonal()
+	var mid := p - y * .14
+	for k in 2:
+		var at := mid + y * (.61 * k - .30) + x * (.08 if k == 1 else -.08)
+		var wood := Color("df702e") if k == 0 else Color("b7481d")
+		var z := 5.2 + k * 1.4
+		_timber(at, x * 1.10, y * .27, z, r * .27, wood)
+		_line(at - x * .55, at + x * .36 - y * .04, .95, z + .16, wood.darkened(.3))
+		_line(at - x * .23 + y * .14, at + x * .56 + y * .10, .85, z + .17, wood.lightened(.38))
+	for side in [-1., 1.]:
+		var at: Vector2 = mid + x * side * .73
+		_timber(at, x * .155, y * .60, 7.75, r * .27, Color("4a3530"))
+		_line(at - y * .58, at + y * .56, r * .19, 7.92, Color("957352"))
+		for k in [-.31, .31]:
+			_turn(at + y * k, 8., 8.5, r * .108, r * .087, SHADE, SHINE, 6)
+
+
+func _sack(p: Vector2, r: float, j: int) -> void:
+	var x := Vector2.from_angle(.095 * ((j % 3) - 1)) * r
+	var y := -x.orthogonal()
+	# Loft the canvas from a flat base through the belly to the gathered neck.
+	var profile := [
+		Vector2(.44, .97),
+		Vector2(.75, .78),
+		Vector2(.81, .37),
+		Vector2(.68, -.07),
+		Vector2(.28, -.52),
+		Vector2(.46, -.96)
+	]
+	var canvas := Color("f4d583") if j % 2 == 0 else Color("f1c979")
+	for k in profile.size() - 1:
+		var low: Vector2 = profile[k]
+		var high: Vector2 = profile[k + 1]
+		for i in 8:
+			var a := Vector2.from_angle(PI * i / 8.)
+			var b := Vector2.from_angle(PI * (i + 1) / 8.)
+			var light := clampf((a.y + b.y) * .48 + a.x * -.42 - (.35 if k == 0 else 0.), 0., 1.)
+			var tint := Color("764022").lerp(canvas, light)
+			_quad(
+				_v(p + x * a.x * low.x + y * low.y, 4. + a.y * low.x * 5.),
+				_v(p + x * b.x * low.x + y * low.y, 4. + b.y * low.x * 5.),
+				_v(p + x * b.x * high.x + y * high.y, 4. + b.y * high.x * 5.),
+				_v(p + x * a.x * high.x + y * high.y, 4. + a.y * high.x * 5.),
+				tint
+			)
+	var neck := p - y * .51
+	_line(neck - x * .38, neck + x * .38, .24 * r, 7., Color("802513"))
+	_line(neck - x * .32 - y * .06, neck + x * .27 - y * .06, .087 * r, 7.3, Color("ff7042"))
+	_line(neck + x * .21, neck + x * .61 + y * .28, .13 * r, 7.4, Color("b13b21"))
+	var stem := p + y * .28
+	var ink := Color("485121")
+	_line(stem - y * .49, stem + y * .45, .105 * r, 8.8, ink)
+	for side in [-1., 1.]:
+		for k in 2:
+			var base := stem + y * (.29 * k - .04)
+			_line(base, base + x * side * .31 - y * .24, r * .147, 8.92, ink)
+
+
+func _gem(p: Vector2, full: bool, had: bool, index: int) -> void:
 	_turn(p + Vector2(1.7, 4.2), 3.26, 3.3, 23., 23., DARK, DARK, 8, 1.14)
 	_turn(p, 3.32, 4.5, 23., 21., BRASS, DARK, 8, 1.14)
-	if not full:
+	_turn(p, 4.51, 4.65, 19., 18., Color("153839"), Color("0b292c"), 8, 1.14)
+	if not full and not had:
 		return
-	var peak := _v(p - Vector2(3, 4), 17.)
+	_move_piece(p, int(full) - int(had), index)
+	_turn(p + Vector2(.7, 2.), 4.7, 4.96, 19.5, 19., Color("066346"), Color("053429"), 8, 1.13)
+	var table := p - Vector2(1., 2.)
+	var peak := _v(table - Vector2(1, 1), 15.)
 	for i in 8:
 		var a := Vector2.from_angle(i * PI / 4.) * Vector2(19., 22.)
 		var b := Vector2.from_angle((i + 1) * PI / 4.) * Vector2(19., 22.)
@@ -400,44 +527,68 @@ func _gem(p: Vector2, full: bool) -> void:
 			Color("22c495"),
 			Color("129383")
 		][i]
-		_quad(_v(p + a, 5.), _v(p + b, 5.), _v(p + b * .58, 13.), _v(p + a * .58, 13.), color)
-		_tri(_v(p + a * .58, 13.), _v(p + b * .58, 13.), peak, color.lerp(Color("3be1b3"), .58))
+		var outer_a := _v(p + a, 5.)
+		var outer_b := _v(p + b, 5.)
+		var inner_b := _v(table + b * .49, 12.)
+		var inner_a := _v(table + a * .49, 12.)
+		var ridge := _v(p + (a + b) * .395, 10.)
+		_tri(outer_a, outer_b, ridge, color.darkened(.28))
+		_tri(outer_b, inner_b, ridge, color.lerp(Color("a3ffe1"), .25))
+		_tri(inner_b, inner_a, ridge, color)
+		_tri(inner_a, outer_a, ridge, color.darkened(.08))
+		_tri(inner_b, inner_a, peak, color.lerp(Color("3be1b3"), .67))
+	_line(table - Vector2(9, 6), table - Vector2(4, 11), 1.7, 15.3, Color("f7ffea"))
+	_turn(table - Vector2(9, 6), 15.4, 15.5, 1.6, 1.4, Color("d8ffe4"), Color.WHITE, 6)
+
+	_move_piece(Vector2.ZERO)
 
 
-func _coins(p: Vector2, num: int) -> void:
-	var piles := mini(3, maxi(1, num))
-	for j in piles:
-		var offset := 0. if piles == 1 else (8. if j != 1 else -4.)
-		var at := p + Vector2((j - (piles - 1) * .5) * 42., offset)
-		var silver := Color("e9f0e4")
-		var steel := Color("768792")
+# Three fixed recesses. Only the changed layers lift from or drop onto a pile.
+# The engraved number remains authoritative when a stack reaches its visual cap.
+func _coins(p: Vector2, num: int, before: int) -> void:
+	for j in 3:
+		var at: Vector2 = p + [Vector2(0., -1.), Vector2(-45., 8.), Vector2(45., 8.)][j]
 		_turn(at + Vector2(2., 3.), 3.26, 3.31, 21., 21., DARK, DARK, 24, .82)
 		_turn(at, 3.4, 3.87, 21., 20., Color("486459"), DARK, 24, .82)
-		if num <= 0:
-			# The empty recess has the same compass die as a minted coin.
+		var count := maxi(0, ceili((num - j) / 3.))
+		var old := maxi(0, ceili((before - j) / 3.))
+		if count == 0:
 			_turn(at, 3.9, 4.1, 17., 16., Color("446662"), Color("0a292b"), 24, .81)
-			for k in 4:
-				var ray := Vector2.from_angle(k * PI / 2.) * Vector2(1., .81)
-				var tip := _v(at + ray * 12., 4.4)
-				var wing := ray.orthogonal() * 4.
-				_tri(tip, _v(at + wing, 4.4), _v(at, 4.8), Color("577472"))
-				_tri(tip, _v(at - wing, 4.4), _v(at, 4.8), Color("234443"))
-			return
-		var layers := clampi(ceili(float(num - j) / 3), 1, 6)
-		for k in layers:
-			var pos := at - Vector2.DOWN * k * 2.7
-			var z := 4. + k * 2.
-			_turn(pos, z, z + .9, 19., 19., steel, Color("52626d"), 24, .81)
-			_turn(pos, z + .92, z + 1.5, 19., 18., silver, silver, 24, .81)
-		var upper := at - Vector2.DOWN * (layers - 1) * 2.7
-		var level := 4. + layers * 2.
-		_turn(upper, level, level + .48, 15.8, 15., steel, Color("9caeb7"), 24, .81)
-		for k in 12:
-			var ray := Vector2.from_angle(k * PI / 6.) * Vector2(1., .81)
-			_line(upper + ray * 12., upper + ray * 14., 1.34, level + .7, silver)
-		for k in 4:
-			var ray := Vector2.from_angle(k * PI / 2.) * Vector2(1., .81)
-			var tip := _v(upper + ray * 11., level + 1.4)
-			var wing := ray.orthogonal() * 3.7
-			_tri(tip, _v(upper + wing, level + 1.4), _v(upper, level + 2.), Color.WHITE)
-			_tri(tip, _v(upper - wing, level + 1.4), _v(upper, level + 2.), Color("d2eee8"))
+			_die(at, 4.2, Color("577472"), Color("234443"))
+		var layers := mini(count, 6)
+		var previous := mini(old, 6)
+		for k in maxi(layers, previous):
+			var pos := at - Vector2.DOWN * k * 2.8
+			var z := 5. + k * 2.2
+			var change := int(k < layers) - int(k < previous)
+			if k == 5 and count > old:
+				change = 1
+			_move_piece(pos, change, k + j)
+			_mint(pos, z, k == layers - 1 or k == previous - 1)
+		if layers == 6 and old > count:
+			_move_piece(at, -1, j)
+			_mint(at - Vector2.DOWN * 16.8, 18.2, true)
+		_move_piece(Vector2.ZERO)
+
+
+func _mint(p: Vector2, z: float, top: bool) -> void:
+	var silver := Color("ebf6f0")
+	var steel := Color("697785")
+	_turn(p + Vector2.DOWN * 2.2, z - .65, z, 19.5, 19., steel, Color("536978"), 24, .81)
+	_turn(p, z + .05, z + .48, 19., 18., silver, silver, 24, .81)
+	if not top:
+		return
+	_turn(p, z + .49, z + .75, 16.3, 15., steel, Color("90a1ae"), 24, .81)
+	for k in 12:
+		var ray := Vector2.from_angle(k * PI / 6.) * Vector2(1., .81)
+		_line(p + ray * 12., p + ray * 14., 1.34, z + .85, silver)
+	_die(p, z + .93, Color.WHITE, Color("465964"))
+
+
+func _die(p: Vector2, z: float, lit: Color, shade: Color) -> void:
+	for k in 4:
+		var ray := Vector2.from_angle(k * PI / 2.) * Vector2(1., .81)
+		var tip := _v(p + ray * 11., z)
+		var wing := ray.orthogonal() * 3.7
+		_tri(tip, _v(p + wing, z), _v(p, z + .45), lit)
+		_tri(tip, _v(p - wing, z), _v(p, z + .45), shade)

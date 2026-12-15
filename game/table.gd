@@ -34,6 +34,8 @@ var yard := preload("res://ui/shipyard.gd").new()
 var pieces := preload("res://ui/piece_box.gd").new()
 var tray := preload("res://game/ship_tray.gd").new()
 var exchange := preload("res://ui/exchange.gd").new()
+var deck := preload("res://ui/deck_case.gd").new()
+var flight := preload("res://game/card_flight.gd").new()
 var discard_page := 0
 var previewing := false
 var _preview_focus := false
@@ -103,6 +105,8 @@ func _ready() -> void:
 	add_child(layer)
 	layer.add_child(hud)
 	hud.build(self)
+	layer.add_child(flight)
+	flight.setup(self)
 	var art := Hud.new()
 	art.as_hand = true
 	art.g = self
@@ -317,6 +321,25 @@ func _hand_input(event: InputEvent) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if flight.intercept(event):
+		return
+	if modal == "decks":
+		if event is InputEventKey and event.pressed and not event.echo:
+			match event.keycode:
+				KEY_D, KEY_ESCAPE:
+					act("back")
+				KEY_LEFT:
+					act("slip_older")
+				KEY_RIGHT:
+					act("slip_newer")
+		elif event is InputEventMouseMotion:
+			hud.point(event.position)
+		elif event is InputEventMouseButton and event.pressed and not event.double_click:
+			if event.button_index == MOUSE_BUTTON_LEFT:
+				act(hud.hit(event.position))
+			elif event.button_index == MOUSE_BUTTON_RIGHT:
+				act("back")
+		return
 	if hand.held >= 0:
 		_hand_input(event)
 		return
@@ -375,6 +398,8 @@ func _input(event: InputEvent) -> void:
 			)
 		elif hidden_ui or desk.inspecting:
 			return
+		elif event.keycode == KEY_D and v.phase in ["port", "sailing"]:
+			act("decks")
 		elif event.keycode == KEY_P:
 			act("stamp")
 		elif event.keycode == KEY_R:
@@ -483,7 +508,9 @@ func _input(event: InputEvent) -> void:
 		var id := hud.hit(event.position)
 		if id.begins_with("card") and (modal != "" or v.phase != "sailing"):
 			return
-		if hand.visible and id.begins_with("card"):
+		if hand.visible and id == "card2" and v.cards[2].used:
+			act("decks")
+		elif hand.visible and id.begins_with("card"):
 			hud.clear_hover()
 			hand.pickup(int(id[-1]), event.position)
 			hud.queue_redraw()
@@ -822,7 +849,10 @@ func _play(index: int) -> void:
 		return
 	var survey: bool = v.cards[index].key == "survey"
 	v.play(index)
-	hand.played(index)
+	if index == 2 and v.phase == "sailing" and hand.visible:
+		flight.discard(v.cards[2])
+	else:
+		hand.played(index)
 	action_result = "" if survey else v.note
 	if survey:
 		story.sight = nav.survey(crew == 0)
@@ -944,6 +974,10 @@ func act(id: String) -> void:
 		return
 	if id == "":
 		return
+	if modal == "decks":
+		_deck_action(id)
+		return
+	flight.stop()
 	if modal in ["print", "atlas"] and _folio_action(id):
 		return
 	if modal == "stamp":
@@ -981,8 +1015,8 @@ func act(id: String) -> void:
 				_open_yard()
 				return
 			elif id == "tray_ap":
-				discard_page = 0
-				modal = "decks"
+				act("decks")
+				return
 			else:
 				exchange.open()
 				modal = "exchange"
@@ -1005,17 +1039,21 @@ func act(id: String) -> void:
 			modal = ""
 			set_view(true)
 			return
-		"decks":
-			if v.phase != "sailing":
+		"decks", "try_decks":
+			if _drag != -1 or hand.held >= 0 or not chart.draft.is_empty() or _right_down:
 				return
-			discard_page = 0
+			if modal != "" and not (modal == "help" and id == "try_decks"):
+				return
+			if v.phase not in ["sailing", "port"] and modal != "help":
+				return
 			modal = "decks"
-		"older_cards", "newer_cards":
-			discard_page = clampi(
-				discard_page + (1 if id == "older_cards" else -1),
-				0,
-				maxi(0, ceili(v.discards.size() / 6.) - 1)
-			)
+			deck.open(self, id == "try_decks" or v.phase == "port")
+			hud.hits.clear()
+			hud.clear_hover()
+			_refresh(false)
+			flight.turn_over(deck.record())
+			sound.play("draw")
+			return
 		"store0", "store1", "store2":
 			if modal == "exchange":
 				exchange.choose(int(id[-1]))
@@ -1147,6 +1185,7 @@ func act(id: String) -> void:
 			):
 				return
 			nav.begin(chart.route, randi())
+			v.draw_clue = nav.hint
 			chart.route = nav.route
 			tool = 0
 			_undo.clear()
@@ -1222,6 +1261,22 @@ func act(id: String) -> void:
 		if v.phase == "lost":
 			sound.play("lost")
 	_refresh()
+
+
+func _deck_action(id: String) -> void:
+	if id == "back":
+		flight.stop()
+		modal = ""
+		hud.hits.clear()
+		hud.clear_hover()
+		_refresh(false)
+		sound.play("click")
+		return
+	if deck.action(id):
+		flight.turn_over(deck.record())
+		sound.play("draw")
+	hud.clear_hover()
+	hud.queue_redraw()
 
 
 func _open_yard() -> void:
@@ -1381,7 +1436,11 @@ func _depart(fast: bool) -> void:
 		message = nav.hint
 		_refresh()
 		return
+	if not v.cards[2].used and hand.visible:
+		flight.discard(v.cards[2])
 	v.advance(encounter)
+	if v.phase == "sailing":
+		v.draw_clue = nav.hint
 	action_result = ""
 	# This transient line is the player's exact drawing, including turns.
 	# Neither true coordinates nor the travelled wake are passed to the chart.
@@ -1499,6 +1558,8 @@ func _tick(dt: float) -> void:
 		_checkpoint()
 	_refresh(false)
 	sound.play("lost" if v.phase == "lost" else "arrive")
+	if not _river_animation and v.phase == "sailing" and modal == "":
+		flight.arrive(deck.current(v, nav.hint))
 
 
 func _folio_action(id: String) -> bool:

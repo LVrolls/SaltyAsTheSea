@@ -100,7 +100,7 @@ func _deck(h) -> void:
 	_wash(h, Rect2(198, 17, 120, 29), Color("f4be7c33"), Color("3e0e0440"))
 	h._line(198, 17, 120, BRASS)
 	h._line(198, 46, 120, BRASS)
-	h._type(205, 38, "翻看牌堆", 17, CREAM, 84, 0, true)
+	h._type(205, 38, "牌匣 D · %d" % h.v.discards.size(), 17, CREAM, 84, 0, true)
 	for x in [290, 295]:
 		h.draw_polyline([Vector2(x, 26), Vector2(x + 5, 31), Vector2(x, 36)], DAWN, 2., true)
 	_lookout(h, hint.get_slice(" · ", 1) if hint.contains(" · ") else hint)
@@ -219,7 +219,7 @@ func _prompt(h, port: bool, ready: bool) -> String:
 	if port:
 		return "补给耗尽，请靠港卸货" if h.v.food == 0 else "已到港，可卸货结算"
 	if h.g.story.pending:
-		return "根据左侧线索，点图摆船"
+		return "红叉是原目标，点图摆船"
 	if h.g.chart.route.is_empty():
 		return "在图上点选下一段目标"
 	if h.v.ap == 2:

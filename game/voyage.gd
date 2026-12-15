@@ -69,6 +69,9 @@ var cards: Array[Dictionary] = []
 var stores: Array[int] = [0, 0, 0]
 var guard := false
 var discards: Array[String] = []
+# One slip per discarded title. An empty dictionary means a title-only save.
+var slips: Array[Dictionary] = []
+var draw_clue := ""
 
 var _rng := RandomNumberGenerator.new()
 var _journal_turn := 0
@@ -125,6 +128,7 @@ func _card(key: String, kind: String) -> Dictionary:
 
 func _deal(key: String) -> void:
 	event_key = key
+	draw_clue = ""
 	var event: Array = EVENTS[key]
 	event_title = event[0]
 	event_text = event[1]
@@ -134,10 +138,23 @@ func _deal(key: String) -> void:
 		card.cooldown = maxi(0, card.cooldown - 1)
 		card.used = card.cooldown > 0
 	var pool: Array = event[3]
-	if not cards[2].is_empty() and not cards[2].used:
-		discards.append(cards[2].title)
 	cards[2] = _card(pool[_rng.randi_range(0, pool.size() - 1)], "机缘")
 	_update_rates()
+
+
+func _discard(played: bool) -> void:
+	var card := cards[2]
+	discards.append(card.title)
+	var slip := {
+		"turn": turn,
+		"key": card.key,
+		"event": event_key,
+		"played": played,
+		"detail": note if played else "",
+		"clue": draw_clue,
+	}
+	slips.append(slip)
+	draw_clue = ""
 
 
 func reserved() -> int:
@@ -247,8 +264,6 @@ func play(index: int) -> bool:
 		return false
 	var card := cards[index]
 	card.used = true
-	if index == 2:
-		discards.append(card.title)
 	ap -= card.cost
 	if card.kind == "基础":
 		# One turn to return the scholar's chart, two for every other skill.
@@ -267,6 +282,8 @@ func play(index: int) -> bool:
 		return true
 	_update_rates()
 	note = _feedback(card, previous)
+	if index == 2:
+		_discard(true)
 	return true
 
 
@@ -337,6 +354,9 @@ func advance(encounter: Dictionary, carry_on := false) -> bool:
 	var key: String = encounter.type
 	if key not in EVENTS or key == "start" or not encounter.get("name", "") is String:
 		return false
+	# Record the old hand before the turn and encounter change.
+	if not cards[2].used:
+		_discard(false)
 	turn += 1
 	food -= 1
 	event_key = key
@@ -386,6 +406,8 @@ func _clear_supplies() -> void:
 	stores.fill(0)
 	guard = false
 	discards.clear()
+	slips.clear()
+	draw_clue = ""
 
 
 func dock() -> bool:
