@@ -266,6 +266,57 @@ func _lessons() -> void:
 	)
 
 
+func _carry(start: Vector2, end: Vector2, abort: bool = false) -> void:
+	_pointer(start, true)
+	var move := InputEventMouseMotion.new()
+	move.position = end
+	move.relative = end - start
+	move.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(move, true)
+	if abort:
+		_key(KEY_ESCAPE)
+	_pointer(end, false)
+	await _redraw()
+
+
+func _piece_box() -> void:
+	var box: Vector2 = game.hud.hits["tool11"].get_center()
+	var at: Vector2 = game.desk.screen_for(Vector2(792, 401))
+	var old_route: Array = game.chart.route.duplicate()
+	var old_pos: Vector2 = game.chart.marker
+	var before := FileAccess.get_sha256(path)
+	await _carry(box, at, true)
+	await _carry(box, Vector2(81, 58))
+	_check(
+		game.chart.pins.is_empty() and FileAccess.get_sha256(path) == before,
+		"miss and Escape return the token without saving"
+	)
+	await _carry(box, at)
+	_check(
+		game.chart.pins.size() == 1 and game.chart.pins[0].kind == 3,
+		"drag a monster straight from the case"
+	)
+	_check(
+		game.chart.pixel(game.chart.pins[0].pos).distance_to(Vector2(792, 401)) < .5,
+		"landing agrees with preview"
+	)
+	await _carry(at, box)
+	_check(game.chart.pins.is_empty(), "return to box")
+	game.act("tool4")
+	_check(game.chart.pins.size() == 1, "undo return to box")
+	game.act("tool4")
+	_check(game.chart.pins.is_empty(), "undo pickup")
+	await _click(box)
+	await _click(at)
+	_check(game.chart.pins.size() == 1 and game.tool == 0, "seated click places once")
+	game.act("tool4")
+	_check(
+		game.chart.route == old_route and game.chart.marker == old_pos,
+		"rack never moves the pawn or changes route"
+	)
+	await _redraw()
+
+
 func _annotations() -> void:
 	await _choose("tool6")
 	await _click_paper(Vector2(472, 212))
@@ -634,6 +685,7 @@ func _retire_and_restart() -> void:
 func _flow() -> void:
 	await _open()
 	await _lessons()
+	await _piece_box()
 	await _check_cabin()
 	await _check_view(false)
 	_mouse(MOUSE_BUTTON_RIGHT, true, Vector2(800, 500))

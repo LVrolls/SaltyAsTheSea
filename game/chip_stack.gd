@@ -44,7 +44,7 @@ func setup(camera: Camera3D) -> void:
 	_make_shadow()
 
 
-func show_stack(at: Vector2, count: int, lift: float) -> void:
+func show_stack(at: Vector2, count: int, lift: float, size := 1.) -> void:
 	if _coins.is_empty():
 		setup(get_parent() as Camera3D)
 	var t := clampf(lift, 0., 1.)
@@ -55,21 +55,21 @@ func show_stack(at: Vector2, count: int, lift: float) -> void:
 	var projection := Basis(Vector3.RIGHT, Vector3.UP, -ray)
 	var angle := Basis(Vector3.RIGHT, asin(.67) + .091 * t)
 	var tumble := Basis(Vector3.BACK, -.09 * t)
-	var unit := (DEPTH / pixels) * (1. + .123 * t)
+	var unit := (DEPTH / pixels) * (1. + .11 * t) * size
 	var basis_at_coin := projection * tumble * angle * unit
 	for i in _coins.size():
 		var coin := _coins[i]
 		coin.visible = i < count
 		if coin.visible:
-			var spin := Basis(Vector3.UP, (i - count + 1) * .129 + t * .13)
-			var offset := Vector3(.64 if i == 1 else 0., i * THICKNESS, 0.)
+			var spin := Basis(Vector3.UP, (i - count + 1) * .216 + t * (.16 + i * .04))
+			var offset := Vector3([0., -2.1, 1.2][i], i * THICKNESS, 0.)
 			coin.transform = Transform3D(basis_at_coin * spin, ray * DEPTH + basis_at_coin * offset)
 	_shadow.visible = count > 0
 	var distance := DEPTH + 36.
-	var shadow_size := distance / pixels * (1. + t * .23)
+	var shadow_size := distance / pixels * (1. + t * .23) * size
 	_shadow.transform = Transform3D(
 		Basis.IDENTITY * shadow_size,
-		ray * distance + Vector3(3. + t * 12., -10. - t * 23., 0) * distance / pixels
+		ray * distance + Vector3(5. + t * 12., -11. - t * 23., 0) * size * distance / pixels
 	)
 	_shadow.transparency = t * .38
 
@@ -92,15 +92,15 @@ void fragment(){
 	vec3 norm = normalize(n);
 	float angle = atan(local_point.z,local_point.x);
 	float key = dot(norm, normalize(vec3(-.59,.88,.12)));
-	float edge = clamp(.51 + .48*key + .10*norm.z, .28, 1.);
+	float edge = clamp(.64 + .34*key + .13*norm.z, .32, 1.);
 	float light = smoothstep(-.96,.93,norm.y);
 	float flash = pow(abs(cos(angle+.52)),18.) + .58*pow(abs(cos(angle-1.27)),30.);
 	float sheen = pow(max(dot(norm, normalize(vec3(-.58,.73,.55))),0.),20.);
 	float grain = fract(sin(dot(floor(local_point*1.25),vec3(12.991,41.11,78.23)))*4486.71)-.5;
-	vec3 c = COLOR.rgb * (edge + .10*light + .065*grain);
-	c += COLOR.rgb * metal * (.084 + .24 * flash + .25 * sheen);
-	c += metal * vec3(.97,.91,.67) * (flash*.29 + .25*sheen);
-	c += .11*sheen + .035*flash;
+	vec3 c = COLOR.rgb * (edge + .067*light + .094*grain);
+	c += COLOR.rgb * metal * (.038 + .12 * flash + .16 * sheen);
+	c += metal * vec3(.97,.91,.67) * (flash*.16 + .2*sheen);
+	c += .085*sheen + .022*flash;
 	ALBEDO = OUTPUT_IS_SRGB ? c : pow(max(c,vec3(0.)),vec3(2.2));
 }
 """
@@ -112,7 +112,7 @@ func _make_shadow() -> void:
 	_shadow = MeshInstance3D.new()
 	_shadow.name = "Felt shadow"
 	var quad := QuadMesh.new()
-	quad.size = Vector2(174., 121.)
+	quad.size = Vector2(182., 133.)
 	var mat := ShaderMaterial.new()
 	mat.shader = Shader.new()
 	mat.shader.code = """
@@ -150,7 +150,7 @@ func _at(radius: float, y: float, azimuth: float) -> Vector3:
 
 
 func _mint() -> void:
-	# Spin the rolled gold rims, inlaid ivory edge spots and recessed enamel.
+	# Ivory edge spots wrap continuously from the clay face over the bevel.
 	var profile := [
 		[60, -9.9, INK],
 		[63, -9.1, BRONZE],
@@ -177,13 +177,17 @@ func _mint() -> void:
 			var p: Array = profile[j]
 			var q: Array = profile[j + 1]
 			var color: Color = p[2]
-			if j in [4, 10]:
-				if i % 8 < 3:
+			if j >= 2 and j <= 10:
+				if i % 12 < 4:
 					color = IVORY
-				elif i % 8 == 3 or i % 8 == 7:
+				elif i % 12 in [4, 11]:
 					color = RED.darkened(.25)
-			if j == 6 and i % 2:
-				color = BRONZE
+				else:
+					color = RED
+				if j in [2, 3]:
+					color = color.darkened(.38)
+				if j in [6, 7, 8]:
+					color = color.lightened(.18)
 			_quad(
 				_at(p[0], p[1], a),
 				_at(p[0], p[1], b),
@@ -193,11 +197,11 @@ func _mint() -> void:
 			)
 		_tri(Vector3.UP * 8.95, _at(39.6, 8.95, a), _at(39.6, 8.95, b), BLUE)
 		_tri(Vector3.DOWN * 9.9, _at(60, -9.9, b), _at(60, -9.9, a), INK)
-		if i % 8 == 5:
-			var axis := a + PI / SIDES
+		if i % 12 == 7:
+			var axis := b
 			var tip := _at(54., 10.7, axis)
-			var l := _at(54., 9.2, axis - .066)
-			var r := _at(54., 9.2, axis + .066)
+			var l := _at(54., 9.2, axis - .085)
+			var r := _at(54., 9.2, axis + .085)
 			var outer := _at(59., 9.2, axis)
 			var inner := _at(49., 9.2, axis)
 			_tri(l, outer, tip, PALE)

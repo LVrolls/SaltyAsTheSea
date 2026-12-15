@@ -105,7 +105,25 @@ func _clip(a: Vector2, b: Vector2) -> PackedVector2Array:
 	return [a + d * lo, a + d * hi]
 
 
-func _stroke(path: PackedVector2Array, tint: Color, width: float, world := false) -> void:
+# The broad side of a split nib lays a darker edge on the downstroke. Keep the
+# centreline intact so marks line up with the eraser and the other scale.
+func _ink_run(run: PackedVector2Array, tint: Color, width: float, quill: bool) -> void:
+	if not quill:
+		draw_polyline(run, tint, width, true)
+		return
+	draw_polyline(run, Color(tint, .2), width + 1.65, true)
+	draw_polyline(run, tint, width * .83, true)
+	var cut := Vector2(-.26, .18) * width
+	draw_set_transform(cut)
+	draw_polyline(run, Color("0b3639cc"), width * .53, true)
+	draw_set_transform(Vector2.ZERO)
+	for end in [run[0], run[-1]]:
+		draw_circle(end, width * .51, tint, true, -1, true)
+
+
+func _stroke(
+	path: PackedVector2Array, tint: Color, width: float, world := false, quill := false
+) -> void:
 	var run := PackedVector2Array()
 	var prev := Vector2.ZERO
 	for i in path.size():
@@ -114,14 +132,14 @@ func _stroke(path: PackedVector2Array, tint: Color, width: float, world := false
 			var segment := _clip(prev, p)
 			if not segment.is_empty():
 				if not run.is_empty() and not run[-1].is_equal_approx(segment[0]):
-					draw_polyline(run, tint, width, true)
+					_ink_run(run, tint, width, quill)
 					run.clear()
 				if run.is_empty():
 					run.append(segment[0])
 				run.append(segment[1])
 		prev = p
 	if run.size() >= 2:
-		draw_polyline(run, tint, width, true)
+		_ink_run(run, tint, width, quill)
 
 
 func _circle_of_reach() -> void:
@@ -134,30 +152,66 @@ func _circle_of_reach() -> void:
 		var end := center + Vector2.from_angle(TAU * (i + 0.58) / count) * radius
 		lines.append_array(_clip(start, end))
 	if lines.size() > 1:
-		draw_multiline(lines, Color("2154519b"), 1.65, true)
+		draw_multiline(lines, Color("215451aa"), 1.8, true)
+	# The compass points help read a bearing from the player's estimated marker.
+	for i in 16:
+		var v := Vector2.from_angle(i * TAU / 16.)
+		var tip := center + v * radius
+		var len_px := 6. if i % 4 == 0 else 3.
+		_stroke([tip - v * len_px, tip + v * len_px], Color("215451bf"), 2.)
 
 
 func _course() -> void:
+	# Measure the dashes along the entire polyline. Restarting them at each
+	# mouse sample turned tightly drawn courses into a row of solid blots.
 	var prev := pixel(marker)
-	for i in route.size():
-		var dest := pixel(route[i])
+	var dashes := PackedVector2Array()
+	var visible_legs := PackedVector2Array()
+	var visible_length := 0.
+	var distance := 0.
+	const PITCH := 15.
+	const DASH := 9.
+	for point_on_route in route:
+		var dest := pixel(point_on_route)
 		var line := _clip(prev, dest)
 		if line.size() == 2:
-			var direction := line[0].direction_to(line[1])
+			var v := line[0].direction_to(line[1])
 			var length := line[0].distance_to(line[1])
-			draw_dashed_line(line[0], line[1], RUST, 3.0, 7.5, true, true)
-			if length > 45:
-				var mid := line[0].lerp(line[1], 0.58)
-				var back := mid - direction * 7
-				var side := direction.orthogonal() * 6
-				if AREA.grow(-10).has_point(mid):
-					draw_colored_polygon([mid + direction * 9, back + side, mid, back - side], RUST)
-				else:
-					_stroke([back + side, mid + direction * 9, back - side], RUST, 2)
-			var final := i == route.size() - 1
-			if contains(route[i]) and (final or length > 36):
-				_target(dest, 8 if final else 4, RUST)
+			var start := -fposmod(distance + prev.distance_to(line[0]), PITCH)
+			while start < length:
+				if start + DASH > 0.:
+					dashes.append(line[0] + v * maxf(0., start))
+					dashes.append(line[0] + v * minf(start + DASH, length))
+				start += PITCH
+			visible_legs.append_array(line)
+			visible_length += length
+		distance += prev.distance_to(dest)
 		prev = dest
+	if not dashes.is_empty():
+		draw_multiline(dashes, Color(PAPER, .84), 6.3, true)
+		draw_multiline(dashes, RUST, 3.6, true)
+	if visible_length > 55.:
+		var at := visible_length * .62
+		for i in range(0, visible_legs.size(), 2):
+			var a := visible_legs[i]
+			var b := visible_legs[i + 1]
+			var length := a.distance_to(b)
+			if at <= length:
+				var mid := a.move_toward(b, at)
+				if AREA.grow(-12).has_point(mid):
+					var v := a.direction_to(b)
+					var back := mid - v * 8
+					var side := v.orthogonal() * 6.5
+					var arrow := [mid + v * 10, back + side, mid - v * 2, back - side]
+					draw_colored_polygon(arrow, RUST)
+				break
+			at -= length
+	if not route.is_empty() and contains(route[-1]):
+		var goal := pixel(route[-1])
+		for i in 4:
+			var v := Vector2.from_angle(i * PI / 2)
+			_stroke([goal + v * 9, goal + v * 14], RUST, 1.9)
+		_target(goal, 8.5, RUST)
 
 
 func _target(p: Vector2, radius: float, tint: Color) -> void:
@@ -183,12 +237,12 @@ func _cross(p: Vector2) -> void:
 
 func _annotation(mark: Dictionary) -> void:
 	var p := pixel(mark.pos)
-	var w := clampf(SERIF.get_string_size(mark.name, 0, -1, 17).x + 12, 42, 200)
+	var w := clampf(SERIF.get_string_size(mark.name, 0, -1, 19).x + 12, 42, 220)
 	var x := clampf(p.x, AREA.position.x + w / 2, AREA.end.x - w / 2)
-	var y := p.y + 24 if p.y < AREA.end.y - 30 else p.y - 12
+	var y := p.y + 26 if p.y < AREA.end.y - 33 else p.y - 12
 	draw_circle(p, 4, INK)
 	draw_circle(p, 1.8, PAPER)
-	_label(Vector2(x, y), mark.name, 17, INK, w, true)
+	_label(Vector2(x, y), mark.name, 19, INK, w, true)
 
 
 func _draw() -> void:
@@ -207,9 +261,9 @@ func _draw() -> void:
 	var edition := (
 		"河口局部  ×4" if zoomed else ("海图正本" if official and page == Vector2i.ZERO else "船长手绘海图")
 	)
-	_frame(Atlas.title(page), edition, page, zoomed)
+	_frame(Atlas.title(page), edition, pixel(Vector2.ZERO), zoomed)
 	for stroke in strokes:
-		_stroke(stroke, TEAL, 3.5 if zoomed else 2.7, true)
+		_stroke(stroke, TEAL, 3.7 if zoomed else 2.9, true, true)
 	for mark in marks:
 		if contains(mark.pos):
 			_annotation(mark)
@@ -221,7 +275,10 @@ func _draw() -> void:
 		_stroke(path, Color("f9dfacaa"), 5.0, true)
 		_stroke(path, Color("a03c25cd"), 2.1, true)
 	if draft.size() > 1:
-		_stroke(draft, RUST if drafting_route else TEAL, 2.8)
+		if drafting_route:
+			_stroke(draft, RUST, 3.5)
+		else:
+			_stroke(draft, TEAL, 3.7 if zoomed else 2.9, false, true)
 	if contains(last_target):
 		_cross(pixel(last_target))
 	if tutorial >= 0 and tutorial < RIVER.size() - 1 and zoomed:

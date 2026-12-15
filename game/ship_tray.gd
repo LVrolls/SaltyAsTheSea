@@ -3,7 +3,7 @@ extends Node3D
 ## Each well is one mesh. Only rebuild a well when its contents change.
 const FACE = preload("res://art/type/NotoSerifCJK-Bold.otf")
 const IDS := ["tray_hull", "tray_food", "tray_cargo", "tray_coins", "tray_ap"]
-const NAMES := ["船体", "补给", "货舱", "银币", "行动"]
+const NAMES := ["船体", "补给", "空舱", "银币", "行动"]
 const EDGES := [264, 458, 660, 960, 1134, 1284]
 const GOLD := Color("edc578")
 const SHADE := Color("6e4526")
@@ -13,10 +13,43 @@ const DARK := Color("081d20")
 const WALNUT := Color("503127")
 const BRASS := Color("aa773e")
 const SCALE_DEPTH := .43
+# Local coordinates keep the lamp reflection fixed to the tray when the camera
+# moves. The brass plates, velvet inserts and enamel tokens share one batch.
+const TRAY_SHADER := """
+shader_type spatial;
+render_mode unshaded, cull_disabled;
+uniform float highlight = 0.;
+varying vec3 point;
+void vertex() {
+	point = VERTEX;
+}
+void fragment() {
+	vec2 p = vec2(800. + point.x, 500. - point.y);
+	float fleck = fract(dot(fract(vec2(0.06711,0.00583) * floor(p)),vec2(52.98,52.98))) - .5;
+	vec3 c = COLOR.rgb;
+	float lamp = 1. - smoothstep(245., 1190., p.x);
+	float glint = pow(.5 + .5*cos(.0315*p.x + .04*p.y),9.);
+	float z = point.z;
+	if (z < 2.) {
+		float grain = sin(p.y*2. + .8 * sin(p.x*.071));
+		c *= 1. + .15*grain + .15*fleck;
+	} else if (z > 3.2 && z < 3.26) {
+		float bed = smoothstep(55., 72., p.y) * (1. - .52*smoothstep(107., 132., p.y));
+		c *= .49 + .63*bed + .24*fleck;
+	} else if (p.y < 56. && z > 3.7) {
+		float gloss = .21*glint + .15*(1. - smoothstep(23., 36., p.y));
+		c *= vec3(.91,.85,.74) + gloss + .056*fleck;
+	} else {
+		c *= .98 + .115*glint + .06*fleck;
+	}
+	c *= vec3(.99,.98,.95) + lamp * vec3(.09,.06,.03) + highlight;
+	ALBEDO = c;
+}
+"""
 var _camera: Camera3D
 var _batch := SurfaceTool.new()
-var _finish := StandardMaterial3D.new()
-var _lit: StandardMaterial3D
+var _finish := ShaderMaterial.new()
+var _lit: ShaderMaterial
 var _slots: Array[MeshInstance3D] = []
 var _texts: Array[Label3D] = []
 var _values: Array = []
@@ -27,15 +60,17 @@ var _in_port := false
 
 func setup(camera: Camera3D) -> void:
 	_camera = camera
-	_finish.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_finish.vertex_color_use_as_albedo = true
-	_finish.vertex_color_is_srgb = true
-	_finish.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_lit = _finish.duplicate() as StandardMaterial3D
-	_lit.albedo_color = Color(1.18, 1.15, 1.06)
+	var shader := Shader.new()
+	shader.code = TRAY_SHADER
+	_finish.shader = shader
+	_lit = _finish.duplicate() as ShaderMaterial
+	_lit.set_shader_parameter("highlight", .18)
 	_anchor()
 	_start()
 	var bounds := Rect2(264, 9, 1020, 136)
+	_board(Rect2(bounds.position + Vector2(3, 8), bounds.size), -.8, -.65, Color("241411"), 15.)
+	_board(Rect2(bounds.position + Vector2(1, 5), bounds.size), -.6, -.45, WALNUT, 14.)
+	_board(Rect2(bounds.position + Vector2(1, 3), bounds.size), -.4, -.25, BRASS, 14.)
 	_board(bounds, 0., .27, Color("251614"), 14.)
 	_board(bounds.grow(-2), .3, .8, WALNUT, 12.)
 	_board(bounds.grow(-4), .85, 1.35, BRASS, 10.)
@@ -144,13 +179,16 @@ func _rebuild(i: int, num: int, maximum: int) -> void:
 	_board(r.grow(-1.5), 2.55, 2.9, DARK, 5)
 	_board(r.grow(-4.), 3., 3.25, VELVET, 4)
 	var label := Rect2(r.position + Vector2(6, 3), Vector2(r.size.x - 12, 34))
+	_board(Rect2(label.position + Vector2(1, 3), label.size), 3.26, 3.28, DARK, 6)
 	_board(label, 3.3, 3.72, SHADE, 6)
-	_board(label.grow(-1.3), 3.8, 4.1, Color("ebcf97"), 5)
+	_board(label.grow(-1.3), 3.8, 4.1, Color("ecc895"), 5)
 	for side: float in [-1., 1.]:
 		var screw := Vector2(x + side * (label.size.x * .5 - 7), 39.)
 		_turn(screw, 4.25, 4.68, 3.1, 2.7, SHADE, BRASS, 10)
 		_line(screw - Vector2(1.2, 1.2), screw + Vector2(1.2, 1.2), 1., 4.82, GOLD)
-	var caption: String = NAMES[i] + "  " + str(num + _reserved if i == 2 else num)
+	# A red-white chip is one free space, including at the shipyard.
+	var count := maximum - num - _reserved if i == 2 else num
+	var caption: String = NAMES[i] + "  " + str(count)
 	if i != 3:
 		caption += " / " + str(maximum)
 	if i == 2:
@@ -167,7 +205,7 @@ func _rebuild(i: int, num: int, maximum: int) -> void:
 		)
 	)
 	_texts[i].position.x = label.get_center().x - 800
-	var center := Vector2(r.get_center().x, 94.)
+	var center := Vector2(r.get_center().x, 95.)
 	match i:
 		3:
 			_coins(center, num)
@@ -179,8 +217,8 @@ func _rebuild(i: int, num: int, maximum: int) -> void:
 			var rows := maxi(2, ceili(total / (12. if i == 2 else 7.)))
 			var cols := ceili(float(total) / rows)
 			var pitch := minf((r.size.x - 15) / cols, 61. / rows * 1.46)
-			var spacing := 63. / rows
-			var radius := minf(pitch, spacing) * .451
+			var spacing := 64. / rows
+			var radius := minf(pitch * .45, spacing * .465)
 			for j in total:
 				var dx: float = (j % cols - (cols - 1) * .5) * pitch
 				var dy: float = (floori(float(j) / cols) - (rows - 1) * .5) * spacing
@@ -259,7 +297,8 @@ func _turn(
 		var b := Vector2.from_angle((i + 1) * TAU / n) * Vector2(1., squash)
 		var t := _v(p + a * r2, hi)
 		var u := _v(p + b * r2, hi)
-		var ink := edge.lightened(.23) if a.y + a.x * .5 < -.45 else edge.darkened(.25)
+		var light := a.dot(Vector2(-.56, -.83))
+		var ink := edge.darkened(.38).lerp(edge.lightened(.46), light * .5 + .5)
 		_quad(_v(p + a * r1, lo), _v(p + b * r1, lo), u, t, ink)
 		_tri(_v(p, hi), t, u, cap)
 
@@ -284,11 +323,12 @@ func _crate(p: Vector2, r: float, loaded: bool, reserved: bool) -> void:
 		return
 	if not loaded:
 		# Free spaces carry the same red, ivory and brass chip as the exchange.
-		_turn(p, 4.13, 6., r, r, Color("641b10"), SHINE, 16)
-		_turn(p, 6., 6.4, r * .93, r * .92, Color("af2519"), Color("b3271a"), 16)
-		for k in 8:
-			var ray := Vector2.from_angle(k * PI / 4.0) * r
-			_line(p + ray * .69, p + ray * .94, .27 * r, 6.65, Color("ffffeb"))
+		_turn(p + Vector2(1, 2), 4.13, 4.22, r, r, Color("521510"), Color("62150d"), 20)
+		_turn(p, 4.23, 6., r, r, Color("641b10"), SHINE, 24)
+		_turn(p, 6., 6.4, r * .93, r * .92, Color("af2519"), Color("b3271a"), 24)
+		for k in 6:
+			var ray := Vector2.from_angle((k + .5) * PI / 3.0) * r
+			_line(p + ray * .66, p + ray * .96, .37 * r, 6.65, Color("ffffeb"))
 		_turn(p, 6.7, 7.1, .63 * r, .59 * r, GOLD, Color("0c3538"), 16)
 		_line(p - Vector2.RIGHT * .34 * r, p + Vector2.RIGHT * .34 * r, .44 * r, 7.2, GOLD)
 		_line(p - Vector2.UP * .18 * r, p + Vector2.UP * .18 * r, .11 * r, 7.4, SHADE)
@@ -311,12 +351,14 @@ func _chip(p: Vector2, r: float, i: int, full: bool) -> void:
 	if not full:
 		return
 	var body := Color("ad2820") if i == 0 else Color("456c2c")
-	var top := Color("d7402d") if i == 0 else Color("749536")
-	_turn(p, 4., 7., r, r * .98, body, body)
+	var top := Color("c83222") if i == 0 else Color("608232")
+	_turn(p + Vector2(1, 2), 3.86, 4., r, r, body.darkened(.53), body.darkened(.53))
+	_turn(p + Vector2(.5, .8), 4.1, 5.2, r, r, body, body)
+	_turn(p, 5.3, 7., r, r * .98, body, body)
 	_turn(p, 7., 8.2, r * .97, r * .84, GOLD, top)
-	for k in 8:
-		var d := Vector2.from_angle(k * PI / 4.) * r
-		_line(p + d * .74, p + d * .92, r * .14, 8.42, SHINE)
+	for k in 6:
+		var d := Vector2.from_angle((k + .5) * PI / 3.) * r
+		_line(p + d * .74, p + d * .96, r * .24, 8.42, SHINE)
 	if i == 0:
 		# Enamel shield with a painted keel.
 		var a := p + Vector2(-.42, -.43) * r
@@ -370,12 +412,21 @@ func _gem(p: Vector2, full: bool) -> void:
 func _coins(p: Vector2, num: int) -> void:
 	var piles := mini(3, maxi(1, num))
 	for j in piles:
-		var at := p + Vector2((j - (piles - 1) * .5) * 42., 8. if j != 1 else -4.)
+		var offset := 0. if piles == 1 else (8. if j != 1 else -4.)
+		var at := p + Vector2((j - (piles - 1) * .5) * 42., offset)
 		var silver := Color("e9f0e4")
 		var steel := Color("768792")
 		_turn(at + Vector2(2., 3.), 3.26, 3.31, 21., 21., DARK, DARK, 24, .82)
 		_turn(at, 3.4, 3.87, 21., 20., Color("486459"), DARK, 24, .82)
 		if num <= 0:
+			# The empty recess has the same compass die as a minted coin.
+			_turn(at, 3.9, 4.1, 17., 16., Color("446662"), Color("0a292b"), 24, .81)
+			for k in 4:
+				var ray := Vector2.from_angle(k * PI / 2.) * Vector2(1., .81)
+				var tip := _v(at + ray * 12., 4.4)
+				var wing := ray.orthogonal() * 4.
+				_tri(tip, _v(at + wing, 4.4), _v(at, 4.8), Color("577472"))
+				_tri(tip, _v(at - wing, 4.4), _v(at, 4.8), Color("234443"))
 			return
 		var layers := clampi(ceili(float(num - j) / 3), 1, 6)
 		for k in layers:

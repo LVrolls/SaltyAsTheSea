@@ -37,7 +37,7 @@ const DEFINITIONS := {
 	"hold": ["扩建货舱", "crate", 1, "本航次容量 +3\n货物 +2"],
 	"amber": ["鲸腹龙涎", "fish", 2, "货物 +4 · 船体 +1"],
 	"supply": ["引航补给", "fish", 1, ""],
-	"journal": ["船长手记", "compass", 0, "常驻成功率 +10%\n用后本回合必成"],
+	"journal": ["船长手记", "compass", 0, "未用时成功率 +10%\n打出后本回合必成\n每航次限用一次"],
 }
 
 var large_hull := false
@@ -236,6 +236,12 @@ func can_play(index: int) -> bool:
 	return true
 
 
+func cooldown_for(card: Dictionary) -> int:
+	if card.kind != "基础":
+		return 0
+	return 1 if build_id == 0 and card.key == "survey" else 2
+
+
 func play(index: int) -> bool:
 	if not can_play(index):
 		return false
@@ -246,7 +252,7 @@ func play(index: int) -> bool:
 	ap -= card.cost
 	if card.kind == "基础":
 		# One turn to return the scholar's chart, two for every other skill.
-		card.cooldown = 1 if build_id == 0 and card.key == "survey" else 2
+		card.cooldown = cooldown_for(card)
 	last_success = card.rate == 0 or _rng.randi_range(1, 100) <= card.rate
 	var previous := [loot, food, hull, capacity, oars]
 	if last_success:

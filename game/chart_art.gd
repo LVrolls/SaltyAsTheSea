@@ -2,7 +2,10 @@ extends Node2D
 ## The home estuary is printed at two scales. Other sheets have no terrain.
 const SERIF = preload("res://art/type/NotoSerifCJK-Bold.otf")
 const AREA := Rect2(98, 65, 900, 480)
-const INK := Color("49331e")
+const INK := Color("402c20")
+const INDIGO := Color("1c4659")
+const VERMILION := Color("9a3927")
+const GILT := Color("cd974d")
 const TEAL := Color("174d4e")
 const RUST := Color("ae3020")
 const FADED := Color("79502cb5")
@@ -21,18 +24,24 @@ func _label(
 	draw_string(SERIF, pos, text, HORIZONTAL_ALIGNMENT_CENTER, width, size, tint)
 
 
-func _frame(title: String, edition: String, id: Vector2i, zoomed: bool = false) -> void:
-	for i in [13, 18]:
-		draw_rect(Rect2(i, i, 1096 - i * 2, 605 - i * 2), FADED, false, 1.5 if i == 13 else 0.7)
-	for x in [37, 1059]:
-		for y in [37, 568]:
+func _frame(title: String, edition: String, zero: Vector2, zoomed: bool) -> void:
+	# The two colours of the neatline cross at the corners of the plate.
+	for inset in [13, 20]:
+		var ink := VERMILION if inset == 13 else INDIGO
+		for side in [-1, 1]:
+			var x: float = 548 + side * (548 - inset - 9)
+			var y: float = 302.5 + side * (302.5 - inset)
+			draw_line(Vector2(9, y), Vector2(1087, y), ink, 2.3)
+			draw_line(Vector2(x, 4), Vector2(x, 601), ink, 2.3)
+	for x in [58, 1038]:
+		for y in [40, 569]:
 			var p := Vector2(x, y)
-			for r in [11, 15]:
-				draw_circle(p, r, FADED, false, 1, true)
-			for j in 8:
-				var v := Vector2.from_angle(j * PI / 4)
-				var side := v.orthogonal() * 2.4
-				draw_colored_polygon([p, p + v * 4 + side, p + v * 13, p + v * 4 - side], FADED)
+			draw_circle(p, 12, INDIGO, false, 1.4, true)
+			for j in 4:
+				var v := Vector2.from_angle(j * PI / 2)
+				var side := v.orthogonal() * 4
+				draw_colored_polygon([p, p + v * 5 + side, p + v * 15, p + v * 5 - side], VERMILION)
+			draw_circle(p, 3, GILT)
 	# Alternating half-mile ruling with quarter-mile graduations.
 	for axis in 2:
 		var along := Vector2.RIGHT if axis == 0 else Vector2.DOWN
@@ -45,11 +54,11 @@ func _frame(title: String, edition: String, id: Vector2i, zoomed: bool = false) 
 			)
 			var end := start + along * AREA.size[axis]
 			var outer := across * signum * 4
-			draw_line(start, end, FADED, 1.3)
+			draw_line(start, end, INDIGO, 1.4)
 			draw_line(start + outer, end + outer, FADED)
-			# Align the inset ruling with the actual location of White Sail.
-			var shift := (Vector2(866, 257)[axis] - AREA.position[axis]) if zoomed else 0.0
-			var offset := fposmod(shift, 60.0)
+			# Every sheet has a half-mile at either side of its centre line.
+			# Register all major ticks to the printed port, including the inset.
+			var offset := fposmod(zero[axis] - AREA.position[axis], 60.)
 			for i in range(-4, int(AREA.size[axis] / 15)):
 				var dist := offset + i * 15
 				if dist >= AREA.size[axis] or dist + 15 <= 0:
@@ -57,47 +66,57 @@ func _frame(title: String, edition: String, id: Vector2i, zoomed: bool = false) 
 				var at := start + along * maxf(dist, 0.0)
 				var to := start + along * minf(dist + 15.0, AREA.size[axis])
 				if posmod(i, 4) < 2:
-					draw_line(at + outer * 0.5, to + outer * 0.5, FADED, 3)
+					draw_line(at + outer * 0.5, to + outer * 0.5, INDIGO, 3.8)
 				draw_line(at, at + outer * (2.2 if i % 4 == 0 else 1.3), FADED, 1)
 	draw_rect(AREA, FADED, false, 1.0)
-	_label(Vector2(548, 47), title, 25, INK, 260)
+	_label(Vector2(548, 49), " ".join(title.split("")), 29, INDIGO, 260)
 	for side in [-1, 1]:
-		var base := Vector2(548 + side * 108, 37)
+		var base := Vector2(548 + side * 96, 39)
 		var u := Vector2(side, 0)
-		draw_line(base, base + u * 175, FADED)
-		draw_line(base + Vector2(9 * side, 3), base + Vector2(99 * side, 3), FADED)
+		draw_line(base, base + u * 175, VERMILION)
+		draw_line(base + Vector2(9 * side, 3), base + Vector2(99 * side, 3), INDIGO)
 		draw_colored_polygon(
 			[base - u * 10, base + Vector2.UP * 4, base + u * 8, base + Vector2.DOWN * 4], RUST
 		)
 		draw_circle(base + u * 179, 2.6, FADED)
-	_label(Vector2(172, 44), "航 海 测 绘", 14, INK, 148)
-	_label(Vector2(922, 44), edition, 15, INK, 170)
+	_label(Vector2(172, 46), "航 海 测 绘", 18, VERMILION, 148)
+	_label(Vector2(922, 46), edition, 18, VERMILION, 170)
+	var unit := 240. if zoomed else 60.
+	var first_tick := AREA.position.y + fposmod(zero.y - AREA.position.y, 60.)
 	for x in [58, 1038]:
-		for i in range(8 if zoomed else 9):
-			var p := Vector2(x, (77 if zoomed else 65) + i * 60)
-			var y := (i - 3) * 0.25 if zoomed else float(i - 4 + id.y * 8)
-			var value := ("%.2f" % absf(y)).trim_suffix("0").trim_suffix("0").trim_suffix(".")
-			_label(
-				p + Vector2(0, 5), value + (" N" if y < 0 else (" S" if y > 0 else "")), 13, INK, 50
-			)
+		var y := first_tick
+		while y <= AREA.end.y:
+			_coordinate(Vector2(x, y), (y - zero.y) / unit, "N", "S")
+			y += 60.
+	var center_tick := zero.x + roundf((AREA.get_center().x - zero.x) / 60.) * 60.
+	for i in range(-3, 4):
+		var x := center_tick + i * 60
+		_coordinate(Vector2(x, 568), (x - zero.x) / unit, "W", "E")
 	draw_line(Vector2(98, 572), Vector2(218, 572), INK)
 	for i in 4:
-		draw_rect(Rect2(98 + i * 30, 566, 30, 6), INK, i % 2 == 0)
-	_label(Vector2(256, 575), "半 海 里" if zoomed else "2 海里", 15, INK, 68)
-	_label(Vector2(548, 576), "西   ◇   东", 14, FADED)
-	_label(Vector2(905, 576), "每大格 0.25 海里" if zoomed else "每 大 格 一 海 里", 14, INK)
+		draw_rect(Rect2(98 + i * 30, 564, 30, 8), INDIGO, i % 2 == 0)
+	_label(Vector2(261, 574), "半海里" if zoomed else "2 海里", 17, INK, 68)
+	_label(Vector2(905, 574), "每大格 0.25 海里" if zoomed else "每 大 格 一 海 里", 16, INK)
+
+
+func _coordinate(at: Vector2, miles: float, negative: String, positive: String) -> void:
+	var value := ("%.2f" % absf(miles)).trim_suffix("0").trim_suffix("0").trim_suffix(".")
+	if miles != 0.:
+		value += negative if miles < 0. else positive
+	_label(at + Vector2(0, 5), value, 15, INDIGO, 55)
 
 
 func _rhumbs() -> void:
 	for p in [Vector2(916, 145), Vector2(180, 465)]:
-		for i in 24:
-			var v := Vector2.from_angle(TAU * i / 24)
+		for i in 16:
+			var v := Vector2.from_angle(TAU * i / 16)
 			var end := 1500.0
 			for axis in 2:
 				if absf(v[axis]) > 0.001:
 					var bound := AREA.end[axis] if v[axis] > 0 else AREA.position[axis]
 					end = minf(end, (bound - p[axis]) / v[axis])
-			draw_line(p, p + v * end, Color("713f2024"), 1.0, true)
+			var tint := Color(INDIGO, .18) if i % 2 == 0 else Color(VERMILION, .21)
+			draw_line(p, p + v * end, tint, 1.1, true)
 	for x in 15:
 		for y in 7:
 			var p := Vector2(128 + 60 * x, 125 + 60 * y)
@@ -107,26 +126,35 @@ func _rhumbs() -> void:
 
 
 func _rose(p: Vector2) -> void:
-	for r in [33, 39, 42]:
-		draw_circle(p, r, FADED, false, 1.2, true)
+	# A portolan rose with split points for the eight winds and eight half winds.
+	draw_circle(p, 45, Color(PAPER, .66), true, -1, true)
+	for radius in [34, 40, 44]:
+		draw_circle(p, radius, INDIGO if radius != 40 else VERMILION, false, 1.4, true)
 	for i in 64:
 		var v := Vector2.from_angle(TAU * i / 64)
-		draw_line(p + v * 34, p + v * (39 if i % 4 == 0 else 36), INK, 1, true)
-	for i in [1, 3, 5, 7, 0, 2, 4, 6]:
-		var v := Vector2.from_angle(PI * i / 4)
-		var tip := p + v * (49 if i % 2 == 0 else 32)
-		for j in [-1, 1]:
-			var side: Vector2 = p + v * 7 + v.orthogonal() * j * 6
-			draw_colored_polygon([p, tip, side], (RUST if i == 6 else INK) if j == 1 else PAPER)
-			draw_polyline([p, tip, side, p], INK, 1, true)
-	draw_circle(p, 6, INK)
-	draw_circle(p, 3, PAPER)
+		draw_line(p + v * 35, p + v * (41 if i % 4 == 0 else 38), INDIGO, 1.25, true)
+	for step in [1, 2, 4]:
+		for i in range(0 if step == 4 else step, 16, mini(4, step * 2)):
+			var v := Vector2.from_angle(PI * i / 8)
+			var tip := p + v * (53 if step == 4 else (38 if step == 2 else 30))
+			var ink := VERMILION if step == 1 or i == 12 else INDIGO
+			for j in [-1, 1]:
+				var side: Vector2 = p + v * 11 + v.orthogonal() * j * (5.5 if step == 1 else 7)
+				draw_colored_polygon(
+					[p, tip, side], ink if j == 1 else (GILT if step == 2 else PAPER)
+				)
+				draw_polyline([p, tip, side, p], ink, 1.4, true)
+			if step > 1:
+				draw_circle(p + v * 21, 1.9, GILT)
+	draw_circle(p, 7, INDIGO, true, -1, true)
+	draw_circle(p, 5, GILT, true, -1, true)
+	draw_circle(p, 2.6, VERMILION, true, -1, true)
 	for i in 4:
 		_label(
-			p + Vector2.from_angle(i * PI / 2) * 61 + Vector2(0, 5),
+			p + Vector2.from_angle(i * PI / 2) * 64 + Vector2(0, 6),
 			["E", "S", "W", "N"][i],
-			16,
-			RUST if i == 3 else INK,
+			18,
+			VERMILION if i == 3 else INDIGO,
 			24
 		)
 
@@ -516,7 +544,8 @@ func _estuary() -> void:
 			coast.append(start.lerp(end, j * 0.2) + side * rng.randf_range(-1.45, 1.45))
 		coast.append(end)
 	# The light sea contour is left open at either mouth.
-	draw_polyline(coast, Color("35837a74"), 7.0, true)
+	draw_polyline(coast, Color("28606841"), 13.0, true)
+	draw_polyline(coast, Color("35837a80"), 8.0, true)
 	draw_polyline(coast, PAPER, 5.5, true)
 	draw_colored_polygon(coast.slice(0, -1), Color("d2c587"))
 	draw_polyline(coast, Color("788043a6"), 4, true)
@@ -572,10 +601,10 @@ func _estuary() -> void:
 	draw_line(port + Vector2(-5, -2), port + Vector2(5, -2), TEAL, 2, true)
 	draw_circle(port - Vector2(0, 7), 2.2, TEAL, false, 1.5, true)
 	draw_line(Vector2(369, 351), Vector2(325, 372), FADED, 1.25, true)
-	_label(Vector2(302, 388), "芦灯渔村", 16, INK, 82, true)
-	_label(Vector2(435, 327), "柳堤", 13, INK, 42, true)
-	_label(Vector2(489, 296), "旧水闸", 13, INK, 54, true)
-	_label(Vector2(565, 367), "白帆港", 19, TEAL, 92, true)
+	_label(Vector2(302, 390), "芦灯渔村", 18, INK, 82, true)
+	_label(Vector2(435, 327), "柳堤", 15, INK, 42, true)
+	_label(Vector2(489, 296), "旧水闸", 15, INK, 54, true)
+	_label(Vector2(565, 367), "白帆港", 21, TEAL, 92, true)
 
 
 func _island_engraving(rng: RandomNumberGenerator) -> void:

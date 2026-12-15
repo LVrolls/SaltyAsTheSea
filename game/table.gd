@@ -27,6 +27,7 @@ var chart := Chart.new()
 var desk := Desk.new()
 var hud := Hud.new()
 var hand := Hand.new()
+var pieces := preload("res://ui/piece_box.gd").new()
 var tray := preload("res://game/ship_tray.gd").new()
 var exchange := preload("res://ui/exchange.gd").new()
 var discard_page := 0
@@ -106,6 +107,8 @@ func _ready() -> void:
 	hand.setup(desk.camera, art)
 	desk.camera.add_child(tray)
 	tray.setup(desk.camera)
+	add_child(pieces)
+	pieces.setup(self)
 	add_child(exchange)
 	exchange.setup(self)
 	if v.phase == "sailing":
@@ -270,6 +273,8 @@ func _input(event: InputEvent) -> void:
 	if travelling or previewing:
 		_travel_input(event)
 		return
+	if pieces.input(event):
+		return
 	if modal == "exchange" and exchange.handle(event):
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -281,6 +286,8 @@ func _input(event: InputEvent) -> void:
 				_refresh(false)
 			elif modal != "" or not chart.draft.is_empty():
 				act("back")
+			elif not desk.focused and tool >= 8:
+				act("tool7" if story.pending else "tool0")
 			elif hidden_ui or desk.focused:
 				set_view(false)
 		elif modal != "" or _drag != -1 or not chart.draft.is_empty():
@@ -374,7 +381,9 @@ func _input(event: InputEvent) -> void:
 			if _drag != -1:
 				var id := _drag
 				_drag = -1
-				if on_sheet(event.position) and event.position.distance_to(_last_drag) > 4.:
+				if id >= 0 and pieces.is_return_target(event.position):
+					_return_pin(id)
+				elif on_sheet(event.position) and event.position.distance_to(_last_drag) > 4.:
 					var point := chart.point(desk.paper_at(event.position))
 					if id == -2:
 						_move_piece(point)
@@ -414,10 +423,15 @@ func _release_look() -> void:
 		desk.recenter()
 		_refresh(false)
 	elif not hidden_ui:
-		act("tool4" if modal == "" else "back")
+		if not desk.focused and tool >= 8 and modal == "":
+			act("tool7" if story.pending else "tool0")
+		else:
+			act("tool4" if modal == "" else "back")
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		pieces.cancel()
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and modal == "exchange":
 		exchange.cancel_drag()
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _drag != -1:
@@ -478,6 +492,7 @@ func _on_paper(local: Vector2, _insert := false) -> void:
 					_drag = i
 					_drag_to = chart.pins[i].pos
 					_last_drag = desk.screen_for(local)
+					hud.queue_redraw()
 					return
 		if (
 			v.phase == "sailing"
@@ -510,14 +525,20 @@ func _on_paper(local: Vector2, _insert := false) -> void:
 		7:
 			_move_piece(point)
 		8, 9, 10, 11:
-			if chart.pins.size() >= 180:
-				message = "棋盒空了。可擦去不用的棋子。"
-			else:
-				chart.pins.append({"kind": tool - 8, "pos": point})
-				_undo.append({"kind": "pin"})
-				message = "棋子会保留到下次。拖动可重新摆放。"
-				sound.play("place")
+			put_pin(tool - 8, point)
+			if not desk.focused:
+				tool = 7 if story.pending else 0
 	_refresh()
+
+
+func put_pin(kind: int, point: Vector2) -> void:
+	if chart.pins.size() >= 180:
+		message = "棋盒空了。可擦去不用的棋子。"
+	elif kind in [0, 1, 2, 3] and chart.contains(point) and Atlas.inside(point):
+		chart.pins.append({"kind": kind, "pos": point})
+		_undo.append({"kind": "pin"})
+		message = "棋子会保留到下次。拖动可重新摆放。"
+		sound.play("place")
 
 
 func _move_piece(p: Vector2) -> void:
@@ -537,6 +558,14 @@ func _move_piece(p: Vector2) -> void:
 	story.pending = false
 	tool = 0
 	message = "推定船位已落子。现在可画下一段航向。"
+	sound.play("place")
+
+
+func _return_pin(index: int) -> void:
+	_undo.append(
+		{"kind": "restore", "group": "pins", "item": chart.pins.pop_at(index), "at": index}
+	)
+	message = "棋子已收回盒中，右键可撤销。"
 	sound.play("place")
 
 

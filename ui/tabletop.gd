@@ -31,19 +31,33 @@ func _bolt(h, p: Vector2) -> void:
 	h.draw_line(p + Vector2(-2, 1), p + Vector2(2, -2), INK, 1.5, true)
 
 
+# A directional wash over the paper, brass and enamel. Leave the rim exposed.
+func _wash(h, r: Rect2, light: Color, shade: Color) -> void:
+	var half := light.lerp(shade, .5)
+	h.draw_polygon(
+		[r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)],
+		[light, half, shade, half]
+	)
+
+
 func _deck(h) -> void:
 	var active: bool = h.hover == "decks"
 	var face := Rect2(15, 790, 313, 181)
 	h.hits["decks"] = Rect2(12, 786, 330, 203)
 	h._box(Rect2(22, 801, 320, 188), SHADE, Color.TRANSPARENT, 14)
 	for i in range(5, 0, -1):
-		var page := Rect2(face.position + Vector2(i * 2, i * 3), face.size)
-		h._box(page, Color("b18b55") if i % 2 == 0 else Color("dfbc87"), INK, 13)
+		var page := Rect2(face.position + Vector2(i * 2., i * 3.), face.size)
+		h.draw_set_transform(page.get_center(), deg_to_rad([0., .4, -.6, -.15, .7, .2][i]))
+		page.position = -page.size * .5
+		h._box(page, Color("ad7740") if i % 2 == 0 else Color("dfbc87"), INK, 13)
+		h._line(-141, 88, 278, Color("ffe49c"))
+	h.draw_set_transform(Vector2.ZERO)
 	if active:
 		face.position.y -= 4
 	h.draw_set_transform(face.position)
 	var r := Rect2(Vector2.ZERO, face.size)
 	h._box(r, Color("ffefc8") if active else Color("efdaa8"), INK, 13, 2)
+	_wash(h, r.grow(-6), Color("fff9d969"), Color("ae592b29"))
 	h._box(r.grow(-5), Color.TRANSPARENT, Color("a2703f"), 9, 1)
 	h._box(r.grow(-9), Color.TRANSPARENT, Color("ad835655"), 6, 1)
 	for i in 52:
@@ -78,6 +92,7 @@ func _deck(h) -> void:
 	h.draw_colored_polygon([Vector2(313, 46), Vector2(322, 49), Vector2(313, 55)], INK)
 	h._box(Rect2(194, 17, 128, 34), SHADE, Color.TRANSPARENT, 3)
 	h._box(Rect2(194, 14, 128, 35), OXIDE.lightened(.11) if active else OXIDE, INK, 3)
+	_wash(h, Rect2(198, 17, 120, 29), Color("f4be7c33"), Color("3e0e0440"))
 	h._line(198, 17, 120, BRASS)
 	h._line(198, 46, 120, BRASS)
 	h._type(205, 38, "翻看牌堆", 17, CREAM, 84, 0, true)
@@ -164,6 +179,7 @@ func _helm(h) -> void:
 	h._box(Rect2(1273, 806, 298, 40), SHADE, Color.TRANSPARENT, 8)
 	h._box(label, COPPER, INK, 7, 2)
 	h._box(label.grow(-3), Color("efc77c"), DAWN, 5, 2)
+	_wash(h, label.grow(-5), Color("ffe8ad64"), Color("a8652832"))
 	h._line(1281, 839, 281, Color("a9682a"))
 	for x in [1286, 1557]:
 		_bolt(h, Vector2(x, 823))
@@ -214,6 +230,7 @@ func _wheel(h, c: Vector2, id: String, enabled: bool) -> void:
 	_coin(h, c, 42., top)
 	_rim(h, c, 40., DAWN if enabled else BRASS, 2.)
 	_rim(h, c, 36., Color("ffdf8c75"))
+	h.draw_arc(c, 46., PI * 1.12, PI * 1.65, 22, Color("fff0b68a"), 2., true)
 	h.draw_arc(c, 37., PI * 1.08, PI * 1.85, 24, Color("ffe7ad99"), 2., true)
 	h.draw_arc(c, 38., .35, 2.65, 24, Color("67201099"), 3., true)
 	var fg := CREAM if enabled else Color("d8bf9f")
@@ -237,6 +254,7 @@ func _key(h, r: Rect2, id: String, title: String, enabled: bool) -> void:
 	if not enabled:
 		col = Color("6e5947")
 	h._box(face.grow(-4), col.lightened(.13) if over else col, INK, 4, 1)
+	_wash(h, face.grow(-6), Color("fff0cd21"), Color("210e0736"))
 	if id == "cruise":
 		for x in [12, 19]:
 			var p := face.position + Vector2(x, face.size.y * .5)

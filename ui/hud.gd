@@ -233,6 +233,8 @@ func _draw() -> void:
 		_captain()
 	if g.modal != "":
 		_modal()
+	else:
+		g.pieces.draw_pickup(self)
 	if not g.save_warning.is_empty():
 		_box(Rect2(260, 86, 660, 39), RED, GOLD)
 		_center(Rect2(260, 86, 660, 39), g.save_warning, 17, WHITE)
@@ -439,6 +441,8 @@ func _header(title: String = "", subtitle: String = "") -> void:
 
 func _captain() -> void:
 	_header()
+	if v.phase in ["port", "sailing"]:
+		g.pieces.shelf(self)
 	for i in 3:
 		_tab(
 			["atlas", "journal", "people"][i],
@@ -493,15 +497,8 @@ func _store_tabs() -> void:
 
 func _live_hand() -> void:
 	for i in v.cards.size():
-		if v.can_play(i):
-			hits["card%d" % i] = g.hand.card_rect(i)
-	for i in 3:
-		if g.hand._active in [[0, 1], [2], [3, 4]][i]:
-			continue
-		var r := Rect2([376, 715, 966][i], 784, [302, 170, 268][i], 35)
-		_box(r, Color("45261c"), EDGE, 7, 2)
-		_box(r.grow(-4), [Color("22534f"), Color("a24629"), Color("553954")][i], Color("bd9956"), 5)
-		_center(r, ["基础手牌   1 · 2", "机缘牌   3", "港口与永久   4 · 5"][i], 17, WHITE, true)
+		hits["card%d" % i] = g.hand.card_rect(i)
+	preload("res://ui/card_face.gd").draw_groups(self)
 	tabletop.draw_footer(self)
 
 
@@ -509,7 +506,12 @@ func _tools() -> void:
 	_box(Rect2(32, 150, 1119, 52), Color("102d36f7"), EDGE)
 	var x := 43
 	for i in [0, 1, 7, 8, 9, 10, 11, 2, 3, 6, 4, 5]:
-		var w := 83 if i == 1 else (44 if i in [8, 9, 10] else 63)
+		if i >= 8:
+			var width := 76 if i == 11 else 61
+			g.pieces.button(self, i - 8, Rect2(x, 153, width, 45))
+			x += width + 4
+			continue
+		var w := 77 if i == 1 else 61
 		var enabled: bool = (
 			(i != 7 or v.phase == "sailing")
 			and (i not in [0, 1] or (not g.story.pending and v.phase in ["port", "sailing"]))
@@ -522,7 +524,7 @@ func _tools() -> void:
 			"chosen" if g.tool == i else "paper",
 			18
 		)
-		x += w + 6
+		x += w + 5
 	_button("view", Rect2(971, 155, 165, 41), "回到座位  Tab", true, "chosen", 17)
 	_type(
 		x, 182, "%.2f  /  %s 里" % [g.remaining(), g.chart.range_limit], 16, GOLD, 966 - x, 1, true
@@ -666,44 +668,7 @@ func _sailing() -> void:
 
 
 func _cards() -> void:
-	for i in v.cards.size():
-		var data: Dictionary = v.cards[i]
-		var id := "card%d" % i
-		var can: bool = v.can_play(i)
-		var x: int = 35 + 226 * i
-		var y := 745 - (12 if can and hover == id else 0)
-		var r := Rect2(x, y, 215, 231)
-		if can:
-			hits[id] = Rect2(x, 732, 215, 244)
-		_box(Rect2(x + 4, y + 6, 215, 231), Color("120e0bb0"))
-		_box(r, WHITE if can and hover == id else PAPER, GOLD if can else EDGE, 10, 2)
-		_box(r.grow(-6), Color.TRANSPARENT, EDGE, 6)
-		var band: Color = {"机缘": RED, "港口": SEA, "永久": Color("634663"), "基础": WATER}[data.kind]
-		_box(Rect2(x + 12, y + 11, 58, 27), band)
-		_center(Rect2(x + 12, y + 11, 58, 27), data.kind, 15, WHITE)
-		draw_circle(Vector2(x + 187, y + 27), 16, INK)
-		_center(Rect2(x + 171, y + 10, 32, 32), str(data.cost), 18, WHITE, true)
-		draw_texture_rect(ICON[data.icon], Rect2(x + 25, y + 35, 165, 79), false)
-		_type(x + 10, y + 137, data.title, 22, INK, 195, 1, true)
-		_line(x + 28, y + 149, 159, EDGE)
-		var lines: PackedStringArray = data.text.split("\n")
-		for n in lines.size():
-			_type(x + 8, y + 172 + 22 * n, lines[n], 16, INK, 199, 1)
-		if data.rate > 0:
-			_type(x + 10, y + 216, "成功率 %d%%" % data.rate, 15, RED, 195, 1, true)
-		if not can:
-			_box(r, Color("1927285e"), Color.TRANSPARENT, 9)
-			var reason := "行动点不足"
-			if data.used:
-				reason = "已使用"
-			elif data.key == "supply":
-				reason = "补给已满"
-			elif data.key == "journal":
-				reason = "暂无判定"
-			if data.cooldown > 0:
-				reason = "%d 回合后可用" % data.cooldown
-			_box(Rect2(x + 22, y + 68, 171, 38), Color("152f35ea"))
-			_center(Rect2(x + 22, y + 68, 171, 38), reason, 17, WHITE)
+	preload("res://ui/card_face.gd").draw_cards(self)
 
 
 func _settle() -> void:
@@ -832,7 +797,7 @@ func _modal() -> void:
 				["出航", "基础牌 1、2，机缘牌 3，港口与永久牌 4、5。先花行动点，再按空格航行。"],
 				["推断", "真实船位受水流影响。红叉只记目标，没看到陆地也是线索。J 查看日志。"],
 				["落子", "先点纸面摆船，再选目标。可拖动船棋改判，实际的船不会跟着棋子走。"],
-				["绘图", "墨笔、题注和四种棋子跨局保留。右键撤销。擦除工具能收回棋子。"],
+				["绘图", "棋子可从盒里拖到海图上，拖回收起。右键撤销。手稿和棋子跨局保留。"],
 				["跨页", "按 M 打开九图。航至页边可翻到相邻页，目标距船棋仍受航程限制。"],
 				["交易", "出港后按 E 推筹码换牌。打出后释放舱位。点左下遭遇卡翻看弃牌堆。"],
 				["正本", "真正驶入外海后，打开「人物」找弥拉领任务，找鲁克换大船。"]
