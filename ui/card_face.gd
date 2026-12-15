@@ -8,6 +8,8 @@ const BANDS := {
 	"基础": Color("155353"), "机缘": Color("a53920"), "港口": Color("234865"), "永久": Color("633552")
 }
 
+static var _grain: ImageTexture
+
 
 static func draw_cards(h) -> void:
 	for i in h.v.cards.size():
@@ -26,69 +28,224 @@ static func draw_cards(h) -> void:
 	h.draw_set_transform(Vector2.ZERO)
 
 
-static func _print(h, data: Dictionary, band: Color, over: bool, can: bool) -> void:
+# Blend from top to bottom without changing the atlas material.
+static func _wash(h, rect: Rect2, top: Color, bottom: Color) -> void:
+	var a := rect.position
+	var b := rect.end
+	h.draw_polygon([a, Vector2(b.x, a.y), b, Vector2(a.x, b.y)], [top, top, bottom, bottom])
+
+
+static func _paper(h, over: bool) -> void:
 	var r := Rect2(0, 0, 215, 231)
 	if not h.as_hand:
 		h._box(Rect2(4, 7, 215, 231), Color("120c0799"), Color.TRANSPARENT, 12)
-	h._box(r, Color("a36a36"), Color("4d2415"), 12, 2)
-	h._box(r.grow(-2), STOCK, Color("fffbda") if over else FOIL, 10, 3)
-	h._box(r.grow(-7), Color.TRANSPARENT, Color("a8773a"), 6, 1)
-	# A small sunburst printed behind the nautical engraving.
-	var center := Vector2(107.5, 60)
-	h.draw_circle(center, 46, Color("fff6d6"))
-	for j in 32:
-		var ray := Vector2.from_angle(TAU * j / 32.)
-		var ortho := ray.orthogonal() * 2.2
-		var edge := center + ray * Vector2(93, 49)
-		h.draw_colored_polygon([center, edge + ortho, edge - ortho], Color("c482372e"))
-	var picture := Rect2(10, 19, 195, 93) if can else Rect2(51, 10, 113, 54)
-	h.draw_texture_rect(h.ICON[data.icon], picture, false)
-	# Cloth corner flag and one cut emerald matching the action tokens.
+	h._box(r, Color("945026"), Color("482411"), 12, 2)
+	h._box(r.grow(-2), FOIL, Color("ffffe7") if over else GILT, 10, 2)
+	h._box(r.grow(-5), STOCK, Color("7d451e"), 7, 2)
+	h._box(r.grow(-9), Color.TRANSPARENT, Color("c58845"), 4)
+	_wash(h, Rect2(10, 145, 195, 75), Color("fff6d7"), Color("f6d897"))
+	if not _grain:
+		# Fine fibres and mottling are shared across all five prints.
+		var img := Image.create(195, 210, false, Image.FORMAT_RGBA8)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 290
+		var noise := FastNoiseLite.new()
+		noise.frequency = 0.055
+		for y in img.get_height():
+			for x in img.get_width():
+				var stain := noise.get_noise_2d(x, y) * 0.088 + rng.randf_range(-0.073, 0.073)
+				img.set_pixel(
+					x, y, Color(Color("572605") if stain > 0. else Color.WHITE, absf(stain))
+				)
+		_grain = ImageTexture.create_from_image(img)
+
+
+static func _etching(h, data: Dictionary, can: bool) -> void:
+	var sky := Color("75c7c8")
+	if data.kind == "机缘":
+		sky = Color("ed8953")
+	if data.key == "journal":
+		sky = Color("192745")
+	elif data.icon == "compass":
+		sky = Color("dab273")
+	var night: bool = data.key == "journal"
+	var center := Vector2(107.5, 58 if can else 50)
+	_wash(h, Rect2(9, 9, 197, 101), sky, Color("bd7284") if night else Color("ffebb0"))
+	if night:
+		_journal(h)
+	else:
+		# Fan of engraved sunlight, with an uninterrupted silhouette at the horizon.
+		for j in 19:
+			var angle := PI + j * PI / 18.
+			var ray := Vector2.from_angle(angle)
+			var length := minf(
+				98. / maxf(.01, absf(ray.x)), (center.y - 9.) / maxf(.01, absf(ray.y))
+			)
+			var edge := center + ray * length
+			var delta := ray.orthogonal() * 3.
+			h.draw_colored_polygon([center, edge + delta, edge - delta], Color("fff9c647"))
+		if data.icon == "compass":
+			var radius := 45 if can else 37
+			h.draw_circle(center, radius, Color("ffedb2"))
+			for rad in [radius - 7, radius]:
+				h.draw_arc(center, rad, 0, TAU, 56, Color("ae5024"), 1.5, true)
+			for i in 40:
+				var dir := Vector2.from_angle(i * TAU / 40.)
+				h.draw_line(
+					center + dir * (radius - 6),
+					center + dir * radius,
+					Color("985a28"),
+					2 if i % 5 == 0 else 1
+				)
+		else:
+			_wash(h, Rect2(9, 76, 197, 34), Color("6dbab1"), Color("154956"))
+			h._line(9, 76, 197, Color("fff7d0"))
+			for row in 6:
+				for col in 5:
+					var x := 9 + col * 37 + (row * 13 + col * 7) % 19
+					h._line(x, 80 + row * 5, 9 + (col + row * 3) % 12, Color("d2f8d691"))
+		var pic := Rect2(7, 10, 201, 96) if can else Rect2(26, 9, 163, 78)
+		if data.icon == "compass":
+			pic = Rect2(12, 11, 191, 92) if can else Rect2(34, 9, 147, 70)
+		h.draw_texture_rect(h.ICON[data.icon], pic, false)
+	h.draw_texture_rect(_grain, Rect2(10, 10, 195, 210), false)
+
+
+# A gilt logbook, ribbon and white quill against the navigator's night sky.
+static func _journal(h) -> void:
+	for p in [
+		Vector2(29, 61), Vector2(59, 52), Vector2(85, 20), Vector2(174, 67), Vector2(149, 86)
+	]:
+		h._diamond(p, 4, GILT)
+		h.draw_line(p - Vector2(0, 7), p + Vector2(0, 7), GILT, 1.2, true)
+	for i in 26:
+		h.draw_circle(Vector2(15 + i * 51 % 181, 15 + i * 29 % 76), 1.3, Color("fbeacb"))
+	h.draw_circle(Vector2(106, 57), 39, Color("efae5c"))
+	h.draw_arc(Vector2(106, 57), 43, 0, TAU, 48, GILT, 1.3, true)
 	h.draw_colored_polygon(
-		[Vector2(9, 8), Vector2(67, 8), Vector2(60, 22), Vector2(67, 36), Vector2(9, 36)], band
+		[Vector2(49, 94), Vector2(138, 82), Vector2(167, 94), Vector2(94, 103)], INK
 	)
-	h._type(10, 28, data.kind, 18, h.WHITE, 48, 1, true)
-	var gem := Vector2(184, 29)
-	h.draw_circle(gem + Vector2(1, 2), 21, Color("623512"))
-	h.draw_circle(gem, 21, FOIL)
-	h.draw_circle(gem, 19, Color("103c38"))
-	for j in 8:
-		var a := Vector2.from_angle(j * PI * .25)
-		var b := Vector2.from_angle((j + 1) * PI * .25)
+	var pages := PackedVector2Array(
+		[Vector2(57, 40), Vector2(129, 30), Vector2(144, 86), Vector2(70, 98), Vector2(59, 94)]
+	)
+	h.draw_colored_polygon(pages, Color("ffdf91"))
+	pages.append(pages[0])
+	h.draw_polyline(pages, INK, 4, true)
+	h.draw_line(Vector2(71, 93), Vector2(141, 82), Color("a25829"), 1.5, true)
+	h.draw_colored_polygon(
+		[Vector2(81, 89), Vector2(95, 87), Vector2(97, 105), Vector2(90, 101), Vector2(83, 107)],
+		Color("d43923")
+	)
+	var cover := PackedVector2Array(
+		[Vector2(54, 37), Vector2(123, 25), Vector2(143, 77), Vector2(69, 89), Vector2(62, 86)]
+	)
+	h.draw_colored_polygon(cover, Color("a03839"))
+	cover.append(cover[0])
+	h.draw_polyline(cover, INK, 4, true)
+	h.draw_polyline(
+		[Vector2(67, 39), Vector2(119, 30), Vector2(135, 73), Vector2(79, 82), Vector2(67, 39)],
+		GILT,
+		2,
+		true
+	)
+	h.draw_line(Vector2(61, 38), Vector2(72, 86), Color("531e29"), 5, true)
+	var c := Vector2(100, 56)
+	h.draw_arc(c, 13, 0, TAU, 40, FOIL, 1.5, true)
+	for i in 4:
+		var dir := Vector2.from_angle(i * PI * .5 - .21)
 		h.draw_colored_polygon(
-			[gem + a * 18, gem + b * 18, gem + b * 13, gem + a * 13],
-			Color("60ddae") if j in [4, 5, 6] else Color("157962")
+			[c + dir * 19, c + dir.orthogonal() * 5, c - dir.orthogonal() * 5], GILT
 		)
-	h._type(165, 37, str(data.cost), 24, h.WHITE, 38, 1, true)
-	h.draw_rect(Rect2(5, 108, 205, 40), band.darkened(.35))
-	h.draw_rect(Rect2(5, 110, 205, 35), band)
-	for y in [110, 144]:
-		h._line(5, y, 205, FOIL)
+	var plume := PackedVector2Array(
+		[
+			Vector2(129, 67),
+			Vector2(127, 47),
+			Vector2(137, 35),
+			Vector2(135, 44),
+			Vector2(142, 28),
+			Vector2(159, 15),
+			Vector2(160, 37),
+			Vector2(151, 44),
+			Vector2(157, 43),
+			Vector2(147, 58),
+			Vector2(129, 67)
+		]
+	)
+	h.draw_colored_polygon(plume, Color("fff8d6"))
+	h.draw_polyline(plume, INK, 3, true)
+	h.draw_line(Vector2(117, 89), Vector2(154, 28), INK, 3, true)
+	h.draw_line(Vector2(116, 89), Vector2(130, 66), GILT, 2, true)
+
+
+static func _corners(h, data: Dictionary, band: Color) -> void:
+	# Folded silk pennant, with a brass selvage carried around the notch.
+	var pennant := PackedVector2Array(
+		[Vector2(5, 9), Vector2(69, 9), Vector2(61, 24), Vector2(69, 40), Vector2(5, 40)]
+	)
+	h.draw_colored_polygon(pennant, band.darkened(.15))
+	h.draw_polyline(pennant, GILT, 2, true)
+	h._type(9, 31, data.kind, 21, h.WHITE, 49, 1, true)
+	# A cut stone held by an eight-sided copper bezel.
+	var gem := Vector2(183, 31)
+	h.draw_circle(gem + Vector2(1, 3), 24, Color("2a150da0"))
+	h.draw_circle(gem, 24, Color("563019"))
+	h.draw_circle(gem, 22, GILT)
+	h.draw_circle(gem, 20, Color("082e30"))
+	for j in 8:
+		var a := Vector2.from_angle((j - .5) * PI * .25)
+		var b := Vector2.from_angle((j + .5) * PI * .25)
+		var glint := .5 - .5 * a.y
+		h.draw_colored_polygon(
+			[gem + a * 20, gem + b * 20, gem + b * 14, gem + a * 14],
+			Color("08725c").lerp(Color("79f9c6"), glint)
+		)
+	h._type(163, 40, str(data.cost), 27, Color("fffbe4"), 40, 1, true)
+
+
+static func _nameplate(h, title: String, band: Color) -> void:
+	h.draw_rect(Rect2(5, 105, 205, 42), Color("663015"))
+	_wash(h, Rect2(5, 107, 205, 37), band.lightened(.08), band.darkened(.31))
+	for y in [106, 144]:
+		h._line(5, y, 205, GILT)
 	for x in [23, 192]:
-		h._diamond(Vector2(x, 127), 5, GILT)
-	h._type(29, 136, data.title, 26, h.WHITE, 157, 1, true)
+		var c := Vector2(x, 126)
+		h._diamond(c, 8, FOIL)
+		h._diamond(c, 5, band.darkened(.3))
+		h._diamond(c, 3, GILT)
+		h.draw_line(c - Vector2(0, 11), c + Vector2(0, 11), GILT, 1.4, true)
+	h._type(29, 138, title, 28, Color("100e14"), 157, 1, true)
+	h._type(29, 136, title, 28, Color("fff9e1"), 157, 1, true)
+
+
+static func _print(h, data: Dictionary, band: Color, over: bool, can: bool) -> void:
+	_paper(h, over)
+	_etching(h, data, can)
+	_corners(h, data, band)
+	_nameplate(h, data.title, band)
 	var lines: PackedStringArray = data.text.split("\n")
 	var cooldown: int = h.v.cooldown_for(data)
 	if cooldown > 0 and data.rate == 0 and data.cooldown == 0:
 		lines.append("用后冷却 %d 回合" % cooldown)
 	var count := lines.size() + int(data.rate > 0)
-	var spacing := 22 if count > 2 else 27
+	var spacing := 22 if count > 2 else 28
 	var y := 193 - (count - 1) * spacing * .5
+	var font_size := 27 if count == 1 else (22 if count == 2 else 19)
 	for line in lines:
-		h._type(11, y, line, 20 if count < 3 else 18, INK, 193, 1)
+		h._type(10, y, line, font_size, INK, 195, 1, count == 1)
 		y += spacing
 	if data.rate > 0:
 		var guaranteed: bool = data.rate == 100
 		var rate: String = "本回合必成" if guaranteed else "成功率 %d%%" % data.rate
 		if cooldown > 0 and data.cooldown == 0:
 			rate = ("必成" if guaranteed else "%d%%" % data.rate) + " · 冷却 %d 回合" % cooldown
-		h._type(11, y, rate, 19, Color("145942") if guaranteed else Color("902814"), 193, 1, true)
+		h._type(10, y, rate, 20, Color("145942") if guaranteed else Color("902814"), 195, 1, true)
 	if count == 1:
-		h._line(67, 164, 32, Color("ab6a35a0"))
-		h._line(116, 164, 32, Color("ab6a35a0"))
-		h._diamond(Vector2(108, 164), 4, Color("ab6a35"))
+		for y_edge in [161, 209]:
+			h._line(56, y_edge, 43, Color("ab6a35b0"))
+			h._line(116, y_edge, 43, Color("ab6a35b0"))
+			h._diamond(Vector2(108, y_edge), 4, Color("ab6a35"))
 	for x in [14, 201]:
-		h._diamond(Vector2(x, 216), 3, Color("ac7038"))
+		h._diamond(Vector2(x, 215), 4, Color("ac7038"))
 
 
 static func _reason(v, data: Dictionary) -> String:
@@ -106,26 +263,41 @@ static func _reason(v, data: Dictionary) -> String:
 
 
 static func _seal(h, text: String) -> void:
-	h._box(Rect2(1, 1, 213, 229), Color("28313642"), Color.TRANSPARENT, 11)
-	var r := Rect2(24, 65, 167, 37)
-	h._box(Rect2(26, 68, 167, 37), Color("230f0991"))
+	h._box(Rect2(1, 1, 213, 229), Color("1b253a50"), Color.TRANSPARENT, 11)
+	var r := Rect2(21, 72, 173, 32)
+	h._box(Rect2(23, 74, 173, 32), Color("230f0991"))
 	h._box(r, Color("382321"), GILT, 5, 2)
+	for x in [31, 184]:
+		h._diamond(Vector2(x, 88), 3, FOIL)
 	h._center(r, text, 21, Color("fff3d1"), true)
 
 
 static func draw_groups(h) -> void:
-	# Gold type on the dark table runner above each family of cards.
+	# Brass shortcut keys on the felt. Leave room for the lifted card.
 	for i in 3:
-		if h.g.hand._active in [[0, 1], [2], [3, 4]][i]:
+		var keys: Array = [[0, 1], [2], [3, 4]][i]
+		if h.g.hand._active in keys:
 			continue
 		var center: int = [522, 800, 1078][i]
-		var title: String = ["基础手牌   1 · 2", "机缘牌   3", "港口与永久   4 · 5"][i]
-		var length: int = [96, 72, 107][i]
+		var title: String = ["基础手牌", "机缘牌", "港口与永久"][i]
+		var width: int = 21 * title.length() + 30 * keys.size() + 13
+		var x := center - width * .5
+		h._type(x, 785, title, 21, Color("0f1a1c"), 21 * title.length(), 1, true)
+		h._type(x, 783, title, 21, GILT, 21 * title.length(), 1, true)
+		x += 21 * title.length() + 13
+		for key in keys:
+			h._box(Rect2(x, 764, 25, 27), Color("522915"), Color("27130e"), 5)
+			h._box(Rect2(x, 762, 25, 25), Color("eab363"), Color("ffdc96"), 5)
+			_wash(h, Rect2(x + 2, 764, 21, 21), Color("fff5c4"), Color("d38943"))
+			h._type(x, 782, str(key + 1), 21, Color("472611"), 25, 1, true)
+			x += 30
+		if i == 1 and h.g.hand._active in [1, 3]:
+			continue
 		for side in [-1, 1]:
-			if i == 1 and h.g.hand._active in [1, 3]:
-				continue
-			var p := Vector2(center + side * length, 776)
-			h._diamond(p, 4, FOIL)
-			h.draw_line(p, p + Vector2(side * 28, 0), FOIL, 1.5)
-		h._type(center - length, 784, title, 20, Color("0f1a1c"), length * 2, 1, true)
-		h._type(center - length, 782, title, 20, GILT, length * 2, 1, true)
+			var p := Vector2(center + side * (width * .5 + 13), 775)
+			var d := Vector2(side, 0)
+			h._diamond(p, 5, FOIL)
+			h._diamond(p, 2, GILT)
+			h.draw_line(p + d * 5, p + d * 38, Color("97411b"), 3)
+			h.draw_line(p + d * 5 - Vector2.DOWN, p + d * 38 - Vector2.DOWN, FOIL, 1.5)
+			h.draw_circle(p + d * 42, 2, GILT)

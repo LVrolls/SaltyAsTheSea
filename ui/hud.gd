@@ -514,7 +514,10 @@ func _store_tabs() -> void:
 func _live_hand() -> void:
 	for i in v.cards.size():
 		hits["card%d" % i] = g.hand.card_rect(i)
-	preload("res://ui/card_face.gd").draw_groups(self)
+	if g.hand.held >= 0:
+		g.hand.draw_guide(self)
+	elif g.hand.show_groups():
+		preload("res://ui/card_face.gd").draw_groups(self)
 	tabletop.draw_footer(self)
 
 
@@ -782,12 +785,12 @@ func _modal() -> void:
 			var tips := [
 				["学徒", "先与纪伯交谈。点柳堤、拖画到水闸、用墨笔标浅滩，再到白帆港领船。"],
 				["规划", "选「定向」或「画航线」。从船棋起算，超出虚线圈的部分自动截掉。"],
-				["出航", "基础牌 1、2，机缘牌 3，港口与永久牌 4、5。先花行动点，再按空格航行。"],
+				["出航", "按住看牌，拖到海图松手打出。也可短按或按 1 至 5。先花行动点再按空格。"],
 				["推断", "R 打开量尺。拖动量距、画线画圆，也能在 B 点摆船。渔村可按 R 练习。"],
 				["落子", "先点纸面摆船，再选目标。可拖动船棋改判，实际的船不会跟着棋子走。"],
 				["绘图", "按 P 打开木刻印匣。图章和棋子都能从盒里拖到海图上，手稿跨航次保留。"],
 				["跨页", "按 M 打开九图。航至页边可翻到相邻页，目标距船棋仍受航程限制。"],
-				["交易", "出港后按 E 推筹码换牌。打出后释放舱位。点左下遭遇卡翻看弃牌堆。"],
+				["交易", "按 E 打开交易盘。从左下拖筹码换牌，打出后释放舱位。点左下遭遇卡看弃牌。"],
 				["正本", "真正驶入外海后，打开「人物」找弥拉领任务，找鲁克换大船。"]
 			]
 			for i in tips.size():

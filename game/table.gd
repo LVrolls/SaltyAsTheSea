@@ -109,11 +109,13 @@ func _ready() -> void:
 	art.v = v
 	desk.camera.add_child(hand)
 	hand.setup(desk.camera, art)
+	hand.guide_changed.connect(hud.queue_redraw)
 	desk.camera.add_child(tray)
 	tray.setup(desk.camera)
 	# A camera tween advances after _process. Apply its new field of view
 	# immediately so the tray cannot slide under the tools for one frame.
 	desk.projection_changed.connect(tray.anchor_to_lens)
+	desk.projection_changed.connect(hand.anchor_to_lens)
 	add_child(ruler)
 	ruler.setup(self)
 	add_child(printshop)
@@ -287,7 +289,37 @@ func _can_drop(p: Vector2) -> bool:
 	return on_sheet(p) and not pieces.is_return_target(p) and hud.hit(p) == ""
 
 
+func _put_back_card() -> void:
+	hand.release()
+	hud.clear_hover()
+	hud.queue_redraw()
+
+
+func _hand_input(event: InputEvent) -> void:
+	# A pickup owns the pointer and shortcuts until release. Only a confirmed
+	# play touches the voyage or the checkpoint.
+	if event is InputEventMouseMotion:
+		var ship := desk.screen_for(chart.pixel(chart.marker)) if desk.boat.visible else Vector2.INF
+		hand.track(event.position, _can_drop(event.position), ship)
+		hud.queue_redraw()
+	elif event is InputEventMouseButton:
+		if event.canceled or (event.pressed and event.button_index == MOUSE_BUTTON_RIGHT):
+			_put_back_card()
+		elif not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			hand.track(event.position, _can_drop(event.position))
+			var index := hand.held
+			var play := hand.wants_play() and v.can_play(index)
+			_put_back_card()
+			if play:
+				act("card%d" % index)
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		_put_back_card()
+
+
 func _input(event: InputEvent) -> void:
+	if hand.held >= 0:
+		_hand_input(event)
+		return
 	if travelling or previewing:
 		_travel_input(event)
 		return
@@ -368,8 +400,9 @@ func _input(event: InputEvent) -> void:
 					act("step")
 				_:
 					act("home")
-		elif event.keycode >= KEY_1 and event.keycode <= KEY_5 and v.phase == "sailing":
-			act("card%d" % (event.keycode - KEY_1))
+		elif event.keycode >= KEY_1 and event.keycode <= KEY_5 and not _right_down:
+			if v.can_play(event.keycode - KEY_1):
+				act("card%d" % (event.keycode - KEY_1))
 		elif event.is_action_pressed("ui_undo"):
 			act("tool4")
 	elif event is InputEventMouseMotion:
@@ -445,8 +478,17 @@ func _input(event: InputEvent) -> void:
 			elif not chart.draft.is_empty():
 				_finish_stroke()
 			return
+		if _drag != -1 or not chart.draft.is_empty():
+			return
 		var id := hud.hit(event.position)
-		if id != "":
+		if id.begins_with("card") and (modal != "" or v.phase != "sailing"):
+			return
+		if hand.visible and id.begins_with("card"):
+			hud.clear_hover()
+			hand.pickup(int(id[-1]), event.position)
+			hud.queue_redraw()
+			sound.play("draw")
+		elif id != "":
 			act(id)
 		elif modal == "":
 			if story.inland() and not story.briefed:
@@ -474,12 +516,20 @@ func _release_look() -> void:
 
 
 func _notification(what: int) -> void:
+	if (
+		what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT]
+		and hand.held >= 0
+	):
+		_put_back_card()
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		pieces.cancel()
 		ruler.cancel_drag()
 		printshop.cancel_drag()
 		yard.dragging = false
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and modal == "exchange":
+	if (
+		what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT]
+		and modal == "exchange"
+	):
 		exchange.cancel_drag()
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _drag != -1:
 		_drag = -1
@@ -772,6 +822,7 @@ func _play(index: int) -> void:
 		return
 	var survey: bool = v.cards[index].key == "survey"
 	v.play(index)
+	hand.played(index)
 	action_result = "" if survey else v.note
 	if survey:
 		story.sight = nav.survey(crew == 0)

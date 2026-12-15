@@ -91,6 +91,20 @@ func _build_samples() -> void:
 	_ring(coin, 0.093, 0.14, 0.048, 1837.4)
 	_cues["coin"] = _player("coin", coin)
 
+	# Give each ceramic disc a distinct contact on the oak. The later taps
+	# land slightly closer together as the stack comes to rest.
+	for count in range(1, 4):
+		var chips := _blank(.28)
+		_rush(chips, 0., .069, .053, 320., 1980.)
+		for n in count:
+			var at: float = [.01, .076, .13][n]
+			_ring(chips, at, .102, .112, 233. + 29. * n)
+			_ring(chips, at, .056, .134, 1145. - 47. * n)
+			_ring(chips, at, .037, .092, 2272. + 111. * n)
+			_rush(chips, at, .012, .179, 1060., 5210.)
+		var label := "chips%d" % count
+		_cues[label] = _player(label, chips)
+
 	var measure := _blank(0.19)
 	_ring(measure, 0, 0.113, 0.163, 608)
 	_ring(measure, 0.078, 0.112, 0.159, 765)
