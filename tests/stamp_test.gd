@@ -181,6 +181,64 @@ func _undo_and_erase() -> void:
 	_check(var_to_bytes(game.chart.marks) == previous, "ordinary chart undo reaches the last stamp")
 
 
+func _erase_in_case() -> void:
+	var original: Array = game.chart.marks.duplicate(true)
+	var before := _except_marks()
+	await _box()
+	await _choose("stamp_erase")
+	var box = game.printshop
+	var start := _paper(B)
+	var plain := _paper(GUESS)
+	var untouched := _snapshot()
+	await _click(plain)
+	await _drag(plain, start)
+	await _drag(start, OUTSIDE)
+	_button(start, true)
+	game.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_button(start, false)
+	_move(plain, start, false)
+	await _redraw()
+	_check(box.erase_index == 0 and not box._handle.visible, "highlight only the old stamp")
+	_button(start, true)
+	_move(start, plain)
+	_check(box.erase_index == -1, "drag away from the stamp to cancel")
+	_button(plain, false)
+	_button(start, true)
+	await _redraw()
+	_check(box.held and _snapshot() == untouched, "wait for release and ignore plain labels")
+	_button(start, false)
+	await _redraw()
+	_check(game.chart.marks == original.slice(1), "lift only the old impression")
+	await _choose("stamp_undo")
+	_check(
+		game.chart.marks == original and not game.hud.hits.has("stamp_undo"),
+		"restore original order"
+	)
+	await _choose("cut4")
+	_check(not box.erasing, "choosing a block returns to printing")
+	await _click(start)
+	var stacked: Array = game.chart.marks.duplicate(true)
+	await _choose("stamp_erase")
+	await _click(start)
+	_check(game.chart.marks == original, "lift the top of two coincident stamps first")
+	await _click(start)
+	_check(game.chart.marks == original.slice(1), "lift the lower stamp next")
+	await _click(start, MOUSE_BUTTON_RIGHT)
+	await _key(KEY_Z, false, true)
+	_check(game.chart.marks == stacked, "undo both erasures in reverse order")
+	await _choose("stamp_undo")
+	await _choose("stamp_erase")
+	_check(not box.erasing and game.chart.marks == original, "undo the new print and switch tools")
+	await _choose("stamp_erase")
+	await _click(start)
+	await _choose("back")
+	await _choose("tool4")
+	_check(
+		game.chart.marks == original and _except_marks() == before,
+		"chart undo restores a box erasure"
+	)
+
+
 func _ruler_stamp() -> void:
 	await _choose("atlas")
 	await _choose("estuary")
@@ -198,7 +256,10 @@ func _ruler_stamp() -> void:
 	var before := _snapshot()
 	await _choose("rule_stamp")
 	_check(game.modal == "stamp" and _snapshot() == before, "pass B to the box without printing")
+	await _choose("stamp_erase")
+	_check(not game.hud.hits.has("stamp_anchor"), "hide the B action while erasing")
 	await _key(KEY_8)
+	_check(game.hud.hits.has("stamp_anchor"), "preserve B through an eraser toggle")
 	await _key(KEY_Q)
 	await _key(KEY_Q)
 	await _key(KEY_E)
@@ -325,15 +386,33 @@ func _voyage() -> void:
 	)
 
 
+func _saved_erase() -> void:
+	var expected: Array = game.chart.marks.slice(1)
+	await _box()
+	await _choose("stamp_erase")
+	await _click(_paper(B))
+	await _reopen()
+	_check(game.chart.marks == expected, "reload a saved erasure across voyages and pages")
+	await _box(true)
+	await _key(KEY_Z, false, true)
+	_check(
+		not game.printshop.erasing and game.chart.marks == expected,
+		"no stale eraser or undo after restart"
+	)
+	await _choose("back")
+
+
 func _run() -> void:
 	path = "user://stamp-%d-%d.save" % [OS.get_process_id(), Time.get_ticks_usec()]
 	await _open()
 	await _village()
 	await _river()
 	await _undo_and_erase()
+	await _erase_in_case()
 	await _ruler_stamp()
 	await _atlas()
 	await _voyage()
+	await _saved_erase()
 	game.queue_free()
 	await process_frame
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

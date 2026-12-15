@@ -12,9 +12,12 @@ var count := 0
 var label := LineEdit.new()
 var hover := Vector2.INF
 var held := false
+var erasing := false
+var erase_index := -1
 var hint := ""
 var _g
 var _focus := false
+var _pressed_index := -1
 var _handle: Node3D
 var _overlay := Node2D.new()
 var _strike: Tween
@@ -56,6 +59,7 @@ func open(target := Vector2.INF) -> void:
 	turn = 0
 	hint = ""
 	held = false
+	erasing = false
 	anchor = target if _g.chart.contains(target) else Vector2.INF
 	hover = Vector2.INF
 	_g.set_view(true)
@@ -70,6 +74,7 @@ func open(target := Vector2.INF) -> void:
 
 func close() -> void:
 	cancel_drag()
+	erasing = false
 	label.hide()
 	anchor = Vector2.INF
 	_g.modal = ""
@@ -94,6 +99,8 @@ func cancel_drag() -> void:
 	if _g == null or _g.modal != "stamp":
 		return
 	held = false
+	_pressed_index = -1
+	erase_index = -1
 	hover = Vector2.INF
 	_stop()
 	_redraw()
@@ -122,6 +129,10 @@ func _mark(point: Vector2) -> Dictionary:
 func _proof() -> void:
 	if _g.modal != "stamp":
 		return
+	if erasing:
+		if erase_index >= 0:
+			_ring(_g.chart.marks[erase_index])
+		return
 	var at := hover if hover.is_finite() else anchor
 	if not at.is_finite():
 		return
@@ -135,6 +146,79 @@ func _proof() -> void:
 		)
 	_overlay.draw_circle(p, 3.5, Color("ffeed0"))
 	_overlay.draw_circle(p, 2., Color("8c2c15"))
+
+
+func _radius(mark: Dictionary, p: Vector2) -> float:
+	return Art.diameter(p, _g.chart.AREA, mark.size_id, mark.turn) * .5
+
+
+func _ring(mark: Dictionary) -> void:
+	var p: Vector2 = _g.chart.pixel(mark.pos)
+	var radius := _radius(mark, p)
+	var red := Color("a62716") if held else Color("ba411c")
+	_overlay.draw_circle(p, radius, Color(red, .19 if held else .09))
+	_overlay.draw_arc(p, radius, 0, TAU, 64, Color("fff3ca"), 6., true)
+	_overlay.draw_arc(p, radius, 0, TAU, 64, red, 3., true)
+	var size := minf(11., radius * .4)
+	var badge := p + Vector2(.707, -.707) * (radius - size)
+	_overlay.draw_circle(badge, size, Color("fff3ca"), true, -1, true)
+	_overlay.draw_circle(badge, size * .82, red, true, -1, true)
+	for side in [-1, 1]:
+		var d := Vector2(1, side) * size * .38
+		_overlay.draw_line(badge - d, badge + d, Color("fff3ca"), 2., true)
+
+
+func _stamp_at(point: Vector2) -> int:
+	if not point.is_finite():
+		return -1
+	var sheet = _g.chart
+	var pixel: Vector2 = sheet.pixel(point)
+	var best := -1
+	var nearest := INF
+	# The nearest centre wins. Lift the top print first when centres coincide.
+	for i in range(sheet.marks.size() - 1, -1, -1):
+		var mark: Dictionary = sheet.marks[i]
+		if not mark.has("cut") or not sheet.contains(mark.pos):
+			continue
+		var p: Vector2 = sheet.pixel(mark.pos)
+		var distance := pixel.distance_to(p)
+		if distance < nearest and distance <= _radius(mark, p):
+			nearest = distance
+			best = i
+	return best
+
+
+func _erase(point: Vector2) -> void:
+	var index := _pressed_index
+	cancel_drag()
+	if index < 0 or _stamp_at(point) != index:
+		return
+	var mark: Dictionary = _g.chart.marks.pop_at(index)
+	_g._undo.append({"kind": "restore", "group": "marks", "item": mark, "at": index})
+	count += 1
+	hint = "已擦去「%s」。按右键可恢复。" % mark.name
+	_save_chart()
+	_g.sound.play("draw")
+
+
+func _save_chart() -> void:
+	_g.chart.queue_redraw()
+	_g._checkpoint()
+	if _g.save_warning != "":
+		hint = _g.save_warning
+
+
+func _undo() -> void:
+	if count <= 0:
+		return
+	cancel_drag()
+	var restore: bool = _g._undo.back().kind == "restore"
+	var previous: String = _g.message
+	_g._undo_last()
+	_g.message = previous
+	count -= 1
+	hint = "已恢复刚擦去的印记。" if restore else "已揭去上一枚印记。"
+	_save_chart()
 
 
 func _move(point: Vector2, high: bool) -> void:
@@ -160,10 +244,7 @@ func _print(point: Vector2) -> void:
 	anchor = Vector2.INF
 	hint = "「%s」已印在手稿上，右键可以撤回。" % mark.name
 	label.clear()
-	_g.chart.queue_redraw()
-	_g._checkpoint()
-	if _g.save_warning != "":
-		hint = _g.save_warning
+	_save_chart()
 	_g.sound.play("press")
 	_strike = create_tween()
 	var floor_y := _handle.position.y
@@ -193,6 +274,8 @@ func action(id: String) -> void:
 		return
 	hint = ""
 	if id.begins_with("cut") and id[-1].to_int() in range(8):
+		erasing = false
+		erase_index = -1
 		cut = id[-1].to_int()
 	elif id.begins_with("dye") and id[-1].to_int() in range(3):
 		dye = id[-1].to_int()
@@ -200,18 +283,14 @@ func action(id: String) -> void:
 		size_id = id[-1].to_int()
 	elif id == "stamp_turn" or id == "stamp_left":
 		turn = posmod(turn + (1 if id == "stamp_turn" else -1), 24)
-	elif id == "stamp_anchor" and anchor.is_finite():
+	elif id == "stamp_anchor" and anchor.is_finite() and not erasing:
 		_print(anchor)
 		return
+	elif id == "stamp_erase":
+		cancel_drag()
+		erasing = not erasing
 	elif id == "stamp_undo":
-		if count <= 0:
-			return
-		_stop()
-		_g._undo_last()
-		count -= 1
-		_g.chart.queue_redraw()
-		_g._checkpoint()
-		hint = "已揭去上一枚印记。"
+		_undo()
 	else:
 		return
 	_g.sound.play("click")
@@ -220,35 +299,44 @@ func action(id: String) -> void:
 
 func input(ev: InputEvent) -> void:
 	if ev is InputEventKey and ev.pressed and not ev.echo:
-		if label.has_focus():
-			if ev.keycode == KEY_ESCAPE:
-				label.release_focus()
-			return
-		if ev.keycode in [KEY_P, KEY_ESCAPE]:
-			close()
-		elif ev.keycode == KEY_Z and ev.ctrl_pressed:
-			action("stamp_undo")
-		elif ev.keycode >= KEY_1 and ev.keycode <= KEY_8:
-			action("cut%d" % (ev.keycode - KEY_1))
-		elif ev.keycode in [KEY_Q, KEY_E]:
-			action("stamp_left" if ev.keycode == KEY_Q else "stamp_turn")
+		_shortcut(ev)
+	elif ev is InputEventMouseMotion:
+		_motion(ev.position)
+	elif ev is InputEventMouseButton and (held or not label.get_rect().has_point(ev.position)):
+		_pointer(ev)
+
+
+func _shortcut(ev: InputEventKey) -> void:
+	if label.has_focus():
+		if ev.keycode == KEY_ESCAPE:
+			label.release_focus()
 		return
-	if ev is InputEventMouseMotion:
-		_g.hud.point(ev.position)
-		var point := _at(ev.position)
-		if hover == point:
-			return
-		hover = point
-		if held:
-			if hover.is_finite():
-				_move(hover, true)
-			else:
-				_handle.hide()
-		_redraw()
+	if ev.keycode in [KEY_P, KEY_ESCAPE]:
+		close()
+	elif ev.keycode == KEY_Z and ev.ctrl_pressed:
+		action("stamp_undo")
+	elif ev.keycode >= KEY_1 and ev.keycode <= KEY_8:
+		action("cut%d" % (ev.keycode - KEY_1))
+	elif ev.keycode in [KEY_Q, KEY_E]:
+		action("stamp_left" if ev.keycode == KEY_Q else "stamp_turn")
+
+
+func _motion(position: Vector2) -> void:
+	_g.hud.point(position)
+	var point := _at(position)
+	if hover == point:
 		return
-	if not ev is InputEventMouseButton or label.get_rect().has_point(ev.position) and not held:
-		return
-	_pointer(ev)
+	hover = point
+	if erasing:
+		erase_index = _stamp_at(point)
+		if held and erase_index != _pressed_index:
+			erase_index = -1
+	elif held:
+		if hover.is_finite():
+			_move(hover, true)
+		else:
+			_handle.hide()
+	_redraw()
 
 
 func _pointer(ev: InputEventMouseButton) -> void:
@@ -269,16 +357,20 @@ func _pointer(ev: InputEventMouseButton) -> void:
 	if ev.button_index != MOUSE_BUTTON_LEFT:
 		return
 	var point := _at(ev.position)
-	if not ev.pressed:
-		if held:
-			held = false
-			if point.is_finite():
-				_print(point)
-			else:
-				cancel_drag()
-		return
+	if ev.pressed:
+		_press(point, _g.hud.hit(ev.position))
+	elif held:
+		held = false
+		if erasing:
+			_erase(point)
+		elif point.is_finite():
+			_print(point)
+		else:
+			cancel_drag()
+
+
+func _press(point: Vector2, id: String) -> void:
 	label.release_focus()
-	var id: String = _g.hud.hit(ev.position)
 	if id != "":
 		action(id)
 		if not id.begins_with("cut"):
@@ -288,9 +380,13 @@ func _pointer(ev: InputEventMouseButton) -> void:
 	_stop()
 	held = true
 	hover = point
-	_handle.set_face(Art.FILES[cut], Art.INKS[dye])
-	if hover.is_finite():
-		_move(point, true)
+	if erasing:
+		erase_index = _stamp_at(point)
+		_pressed_index = erase_index
+	else:
+		_handle.set_face(Art.FILES[cut], Art.INKS[dye])
+		if hover.is_finite():
+			_move(point, true)
 	_redraw()
 
 

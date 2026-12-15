@@ -152,6 +152,15 @@ func _run() -> void:
 func _input_action(kind: String, value: String) -> bool:
 	if kind == "wait":
 		return value.is_valid_int() and value.to_int() >= 0
+	if kind == "text":
+		for ch in value:
+			var press := InputEventKey.new()
+			press.unicode = ch.unicode_at(0)
+			press.pressed = true
+			root.push_input(press, true)
+			press.pressed = false
+			root.push_input(press, true)
+		return true
 	if kind == "key":
 		var code := OS.find_keycode_from_string(value)
 		if code in [KEY_NONE, KEY_UNKNOWN]:

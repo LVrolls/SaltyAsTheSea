@@ -1,6 +1,6 @@
 extends RefCounted
 ## Woodcuts are ink. Their centres, like other notes, are in the captain's miles.
-const FILES := [
+const _BLOCKS := [
 	preload("res://art/cuts/island.svg"),
 	preload("res://art/cuts/reef.svg"),
 	preload("res://art/cuts/port.svg"),
@@ -15,12 +15,59 @@ const INKS := [Color("123f4b"), Color("982e1c"), Color("36231c")]
 const COLORS := ["靛青", "朱砂", "松烟"]
 const WIDTHS := [57., 89., 126.]
 
+# The case, handle and chart all draw from the same impressions.
+# gdlint:ignore = class-variable-name
+static var FILES: Array[Texture2D] = []:
+	get:
+		if FILES.is_empty():
+			for i in _BLOCKS.size():
+				FILES.append(_ink(_BLOCKS[i], i))
+			FILES.make_read_only()
+		return FILES
+
+
+static func _ink(block: Texture2D, index: int) -> Texture2D:
+	var image := block.get_image()
+	if image == null or image.is_empty():
+		return block
+	image.convert(Image.FORMAT_RGBA8)
+	var size := image.get_size()
+	var source := image.get_data()
+	var pixels := source.duplicate()
+	var row := size.x * 4
+	var noise := FastNoiseLite.new()
+	noise.seed = 5641 + index
+	noise.fractal_type = FastNoiseLite.FRACTAL_NONE
+	noise.frequency = 1.
+	# All blocks have a transparent margin. Skip the rim for neighbour tests.
+	for y in range(1, size.y - 1):
+		for x in range(1, size.x - 1):
+			var a := (y * size.x + x) * 4 + 3
+			if source[a] < 128:
+				continue
+			# Broad variations in pressure and finer ridges along the wood grain.
+			var pressure := noise.get_noise_2d(x * .033, y * .033)
+			var grain := noise.get_noise_2d(x * .15, (y + .19 * x) * .38)
+			var coverage := clampf(.965 + .17 * pressure + .075 * grain, .8, 1.)
+			# Keep the edges and narrow engraved lines intact.
+			if (
+				grain < -.52
+				and source[a - 4] > 210
+				and source[a + 4] > 210
+				and source[a - row] > 210
+				and source[a + row] > 210
+			):
+				coverage -= .57 * smoothstep(.52, .82, -grain)
+			pixels[a] = roundi(source[a] * coverage)
+	var result := Image.create_from_data(size.x, size.y, false, Image.FORMAT_RGBA8, pixels)
+	return ImageTexture.create_from_image(result)
+
 
 static func fits(mark: Dictionary) -> bool:
 	return (
 		mark.get("cut") is int
 		and mark.cut >= 0
-		and mark.cut < FILES.size()
+		and mark.cut < _BLOCKS.size()
 		and mark.get("dye") is int
 		and mark.dye >= 0
 		and mark.dye < INKS.size()

@@ -150,7 +150,8 @@ static func _watch(h) -> void:
 	_vignette(h)
 	var objective: String = s.objective()
 	if sailing and s.pending:
-		h._type(210, 404, "眼下  ·  根据瞭望和观测，在图上推定船位", 22, RED, 519, 0, true)
+		var cue := "参考上段水流和见闻，推定船位。" if h.g.nav.sightings.is_empty() else "从望见的岸标反推船位，再摆船棋。"
+		h._type(210, 404, "眼下  ·  " + cue, 22, RED, 519, 0, true)
 		h._type(210, 432, "远航目标  /  " + objective, 17, BROWN, 519)
 	else:
 		h._type(210, 422, objective, 25, RED, 520, 0, true)
@@ -174,8 +175,8 @@ static func _watch(h) -> void:
 		h._type(273, y + 10, notes[i][0], 20, [RED, BLUE, Color("394680")][kind], 92, 0, true)
 		_paragraph(h, 376, y + 10, notes[i][1], 354)
 		h._line(209, y + 49, 520, RULE)
-	h._button("log_measure", Rect2(209, 770, 145, 51), "拿起量尺", tools, "chosen", 20)
-	h._button("log_stamp", Rect2(365, 770, 145, 51), "取出图章", tools, "chosen", 20)
+	h._button("log_measure", Rect2(209, 770, 145, 51), "拿起量尺 R", tools, "chosen", 18)
+	h._button("log_stamp", Rect2(365, 770, 145, 51), "取出图章 P", tools, "chosen", 18)
 	h._button("people", Rect2(521, 770, 208, 51), "联系同行者", true, "paper", 20)
 
 

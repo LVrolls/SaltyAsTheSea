@@ -27,6 +27,7 @@ var chart := Chart.new()
 var desk := Desk.new()
 var hud := Hud.new()
 var hand := Hand.new()
+var folio := preload("res://game/folio.gd").new()
 var printshop := preload("res://game/printshop.gd").new()
 var ruler := preload("res://game/ruler.gd").new()
 var yard := preload("res://ui/shipyard.gd").new()
@@ -117,6 +118,8 @@ func _ready() -> void:
 	ruler.setup(self)
 	add_child(printshop)
 	printshop.setup(self)
+	add_child(folio)
+	folio.setup(chart, hud)
 	add_child(yard)
 	add_child(pieces)
 	pieces.setup(self)
@@ -301,7 +304,17 @@ func _input(event: InputEvent) -> void:
 	if modal == "exchange" and exchange.handle(event):
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_E and modal in ["exchange", "ship"]:
+		if event.keycode == KEY_M and modal in ["atlas", "print"]:
+			act("back")
+		elif modal == "print" and event.keycode in [KEY_LEFT, KEY_RIGHT]:
+			act("leaf_prev" if event.keycode == KEY_LEFT else "leaf_next")
+		elif (
+			modal == "journal"
+			and event.keycode in [KEY_R, KEY_P]
+			and v.phase in ["port", "sailing"]
+		):
+			act("log_measure" if event.keycode == KEY_R else "log_stamp")
+		elif event.keycode == KEY_E and modal in ["exchange", "ship"]:
 			act("back")
 		elif event.keycode == KEY_ESCAPE:
 			if _drag != -1:
@@ -338,7 +351,7 @@ func _input(event: InputEvent) -> void:
 			act("fleet")
 		elif event.keycode == KEY_E and not story.inland():
 			act("tray_cargo")
-		elif event.keycode == KEY_M and not story.inland():
+		elif event.keycode == KEY_M:
 			act("atlas")
 		elif event.keycode == KEY_J and not story.inland():
 			act("journal")
@@ -880,6 +893,8 @@ func act(id: String) -> void:
 		return
 	if id == "":
 		return
+	if modal in ["print", "atlas"] and _folio_action(id):
+		return
 	if modal == "stamp":
 		printshop.action(id)
 		return
@@ -985,7 +1000,16 @@ func act(id: String) -> void:
 			else:
 				_take_river()
 				return
-		"atlas", "journal", "people":
+		"atlas":
+			if _drag != -1 or not chart.draft.is_empty():
+				return
+			folio.open()
+			modal = "atlas"
+			hud.clear_hover()
+			_refresh(false)
+			sound.play("draw")
+			return
+		"journal", "people":
 			if story.inland():
 				return
 			log_page = 0
@@ -1424,3 +1448,60 @@ func _tick(dt: float) -> void:
 		_checkpoint()
 	_refresh(false)
 	sound.play("lost" if v.phase == "lost" else "arrive")
+
+
+func _folio_action(id: String) -> bool:
+	if modal == "print":
+		match id:
+			"back":
+				modal = "atlas"
+				folio.overview()
+			"leaf_prev", "leaf_next":
+				folio.preview(-1 if id == "leaf_prev" else 1)
+			"leaf_open":
+				var target := folio.index(folio.selected)
+				folio.clear()
+				modal = ""
+				if story.inland():
+					hud.clear_hover()
+					_refresh(false)
+					sound.play("draw")
+				else:
+					act("page%d" % target)
+				return true
+			"leaf_save", "leaf_all":
+				folio.save_print(id == "leaf_all")
+				return true
+			"leaf_folder":
+				folio.reveal()
+				return true
+			_:
+				return true
+	elif id == "folio_view" or (story.inland() and id.begins_with("page")):
+		if id.begins_with("page"):
+			folio.selected = folio.sheet(int(id[-1]))
+		modal = "print"
+		folio.preview()
+	elif id == "back":
+		folio.clear()
+		modal = ""
+		hud.clear_hover()
+		_refresh(false)
+		sound.play("draw")
+		return true
+	elif (
+		not story.inland()
+		and (
+			id.begins_with("page")
+			or id in ["find", "estuary"]
+			or (id == "official" and story.licensed)
+		)
+	):
+		folio.clear()
+		return false
+	else:
+		return true
+	hud.clear_hover()
+	hud.queue_redraw()
+	sound.play("draw")
+	return true

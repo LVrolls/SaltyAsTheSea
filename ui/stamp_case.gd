@@ -26,7 +26,7 @@ static func _case(h, r: Rect2) -> void:
 static func _block(h, s, i: int) -> void:
 	var r := Rect2(58 + i * 133, 754, 125, 176)
 	var id := "cut%d" % i
-	var chosen: bool = i == s.cut
+	var chosen: bool = not s.erasing and i == s.cut
 	h.hits[id] = r
 	h._box(r, Color("0a1818"), Color("bc8855"), 7)
 	var rise := 12 if chosen or id == h.hover else 0
@@ -81,12 +81,18 @@ static func draw(h, s) -> void:
 	h._type(82, 108, h.Atlas.title(h.g.chart.page) + "  ·  木刻印匣", 29, BRASS, 323, 0, true)
 	h._line(416, 97, 658, Color("866c43"))
 	var caption: String = s.hint
-	if caption == "":
+	var keys := "右键撤回    ·    滚轮调大小    ·    Q / E 转动    ·    P 收起"
+	if s.erasing:
+		keys = "右键撤回    ·    再点「擦旧章」或选章退出    ·    P 收起"
+		if s.erase_index >= 0:
+			var mark: Dictionary = h.g.chart.marks[s.erase_index]
+			caption = ("松开擦去「%s」，移出红圈取消。" if s.held else "点按擦去「%s」。") % mark.name
+		elif caption == "":
+			caption = "把指针移到旧章上，确认红圈后点按。普通题注会保留。"
+	elif caption == "":
 		caption = "选好章，按「印在 B 点」，或在纸上另选位置。" if s.anchor.is_finite() else "点选下方图章，再点海图。也可以直接拖到纸上。"
 	h._type(415, 84, caption, 21, BONE, 660, 2)
-	h._type(
-		415, 127, "右键撤回    ·    滚轮调大小    ·    Q / E 转动    ·    P 收起", 17, Color("c4d9c6"), 660, 2
-	)
+	h._type(415, 127, keys, 17, Color("c4d9c6"), 660, 2)
 	_case(h, Rect2(31, 723, 1110, 239))
 	for i in 8:
 		_block(h, s, i)
@@ -105,7 +111,7 @@ static func draw(h, s) -> void:
 		Art.INKS[s.dye]
 	)
 	h.draw_set_transform(Vector2.ZERO)
-	h._center(Rect2(1223, 300, 290, 32), "本次落印  %d  枚" % s.count, 17, EARTH)
+	h._center(Rect2(1223, 300, 290, 32), "可撤回  %d  步" % s.count, 17, EARTH)
 	h._center(Rect2(1208, 350, 322, 35), "印  泥", 19, BRASS, true)
 	for i in 3:
 		_well(h, s, i)
@@ -131,8 +137,16 @@ static func draw(h, s) -> void:
 	h._line(1205, 688, 326, Color("826540"))
 	h._type(1208, 732, "题名", 20, BRASS, 125, 0, true)
 	h._type(1326, 732, "和印记一起保存", 17, BONE, 198, 2)
-	h._button("stamp_undo", Rect2(1206, 812, 322, 50), "撤回上一枚", s.count > 0, "quiet", 18)
-	if s.anchor.is_finite():
+	h._button("stamp_undo", Rect2(1206, 812, 155, 50), "撤回", s.count > 0, "quiet", 18)
+	h._button(
+		"stamp_erase",
+		Rect2(1372, 812, 156, 50),
+		"擦旧章",
+		true,
+		"action" if s.erasing else "paper",
+		18
+	)
+	if s.anchor.is_finite() and not s.erasing:
 		h._button("stamp_anchor", Rect2(1206, 875, 168, 55), "印在 B 点", true, "action", 20)
 		h._button("back", Rect2(1382, 875, 146, 55), "收起  Esc", true, "paper", 18)
 	else:

@@ -368,6 +368,7 @@ func _river() -> void:
 	_tab("fleet", Rect2(1415, 313, 192, 58), "看船模  G", Color("88391b"), 20)
 	_tab("measure", Rect2(1415, 385, 192, 58), "领航练习  R", Color("83602b"), 19)
 	_tab("stamp", Rect2(1415, 457, 192, 58), "木刻印匣  P", Color("2f534a"), 19)
+	_tab("atlas", Rect2(1415, 529, 192, 58), "九海图册  M", Color("315163"), 19)
 	_slip(Rect2(210, 848, 1180, 135))
 	_face(who, Rect2(232, 867, 96, 96))
 	_type(357, 903, Story.PEOPLE[who], 26, INK, 150, 0, true)
@@ -761,8 +762,8 @@ func _modal() -> void:
 				lines = "你终于离开内海了。造船师鲁克愿用三份船货或四枚银币换给你一艘远洋船。\n\n我这里还存着一份白帆海正本。打开「人物」找我，看看换取它需要哪些凭据。"
 			_wrap(695, 462, lines, 21, WHITE, 533)
 			_button("people", Rect2(925, 687, 288, 50), "查看人物", true, "chosen")
-		"atlas":
-			_atlas()
+		"atlas", "print":
+			preload("res://ui/folio_case.gd").draw(self)
 		"journal":
 			preload("res://ui/captains_log.gd").draw(self)
 		"help":
@@ -861,89 +862,6 @@ func _panel(title: String, sub: String) -> void:
 	_type(347, 279, sub, 19, FOAM, 897)
 	_line(347, 303, 902)
 	_button("back", Rect2(656, 766, 288, 56), "回到航海桌", true, "action", 21)
-
-
-func _atlas() -> void:
-	_panel("九海图册", "可自由翻阅。船棋与红叉只表示你的判断。跨页时从原船棋量取距离。")
-	for i in 9:
-		var id := Vector2i(i % 3 - 1, i / 3 - 1)
-		var r := Rect2(347 + 199 * (i % 3), 331 + 132 * (i / 3), 188, 121)
-		var live: bool = g.chart.page == id
-		var button := "page%d" % i
-		hits[button] = r
-		_box(
-			r,
-			PAPER if live else (WATER if hover == button else SEA),
-			GOLD if live or hover == button else Color("74857c"),
-			5,
-			2
-		)
-		_type(
-			r.position.x + 14,
-			r.position.y + 37,
-			Atlas.title(id),
-			23,
-			INK if live else WHITE,
-			155,
-			0,
-			true
-		)
-		_type(
-			r.position.x + 14,
-			r.position.y + 69,
-			"难度  %s" % str(Atlas.danger(id)).trim_suffix(".0"),
-			17,
-			RED if live else GOLD,
-			155
-		)
-		var labels: PackedStringArray = []
-		if Atlas.page(g.chart.marker) == id:
-			labels.append("船棋")
-		if g.chart.last_target.is_finite() and Atlas.page(g.chart.last_target) == id:
-			labels.append("红叉")
-		if (
-			g.chart.pins.any(func(pin): return Atlas.page(pin.pos) == id)
-			or g.chart.marks.any(func(m): return Atlas.page(m.pos) == id)
-			or g.chart.strokes.any(func(line): return Atlas.page(line[0]) == id)
-		):
-			labels.append("笔记")
-		_type(
-			r.position.x + 14,
-			r.position.y + 102,
-			" · ".join(labels),
-			16,
-			INK if live else FOAM,
-			162
-		)
-	if g.story.final_delivery:
-		_box(Rect2(1012, 194, 222, 59), RED, GOLD, 3, 2)
-		_center(Rect2(1012, 194, 222, 59), "九 海 航 约   ·   印", 20, WHITE, true)
-	_type(971, 370, "白帆海正本", 24, GOLD, 269, 0, true)
-	_wrap(
-		971,
-		417,
-		"正本标明已知海岸。手稿和棋子始终保留，秘境仍需自己寻找。" if g.story.licensed else "抵达外海后，向星图馆提交航历、海岸测绘和外港凭据。",
-		18,
-		WHITE,
-		273
-	)
-	_button(
-		"official",
-		Rect2(970, 532, 274, 54),
-		("切回手稿" if g.chart.official else "展开正本") if g.story.licensed else "尚未获得",
-		g.story.licensed,
-		"chosen"
-	)
-	_button("find", Rect2(970, 604, 274, 54), "翻到船棋所在页", true, "paper", 18)
-
-	_button(
-		"estuary",
-		Rect2(970, 676, 274, 54),
-		"白帆海全图" if g.chart.zoomed else "放大白帆海河口",
-		true,
-		"quiet",
-		18
-	)
 
 
 func _dialogue() -> void:
