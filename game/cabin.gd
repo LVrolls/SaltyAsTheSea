@@ -1,6 +1,8 @@
 extends Node3D
 ## The ship's stern cabin. The mouldings, rails, table, books and mullions
 ## are geometry. Only the sky beyond the water uses a backdrop.
+enum Stock { PAPER, BRASS, BRONZE, EBONY, ENAMEL, TAPE, LEAVES }
+const SIDES := 32
 const WOOD = preload("res://art/walnut.png")
 const SKY = preload("res://art/sunset.png")
 const SmallVessels = preload("res://game/small_vessels.gd")
@@ -25,7 +27,6 @@ func _ready() -> void:
 	_shade(Vector3(-700, .9, -25), Vector2(273, 267))
 	_shade(Vector3(744, .9, -390), Vector2(370, 375))
 	_shade(Vector3(706, .9, -72), Vector2(146, 136))
-	_shade(Vector3(230, .9, -537), Vector2(512, 136))
 
 
 ## Keep the ocean, camera, chart, desk props and lights alive during a refit.
@@ -254,6 +255,7 @@ func _bookcase(side: int) -> void:
 	for x in [-288, 288]:
 		var post := _box(Vector3(x, 227, 53), Vector3(52, 1040, 345), "oakb18f6e")
 		post.reparent(root, false)
+	_batch_stock(root)
 
 
 func _curtains() -> void:
@@ -323,8 +325,15 @@ func _gallery_table() -> void:
 		_box(Vector3(x, 2, -142), Vector3(5, 5, 978), "bb8240")
 		_box(Vector3(x, 4, -142), Vector3(15, 10, 983), "oakb58868")
 		for z in [-613, 323]:
-			_box(Vector3(x, 9, z), Vector3(50, 9, 60), "bb8240")
-			_lathe(Vector3(x, 15, z), 8, 4, "f5d383")
+			# Stepped brass corner shoe with a slotted fixing and washer.
+			_box(Vector3(x, 8, z), Vector3(52, 8, 61), "79451f")
+			_box(Vector3(x, 12, z), Vector3(48, 3, 57), "edb964")
+			_box(Vector3(x, 14, z), Vector3(42, 2, 51), "bb8240")
+			_lathe(Vector3(x, 15, z), 15, 2, "79451f")
+			_lathe(Vector3(x, 16, z), 12, 2, "edb964")
+			_lathe(Vector3(x, 17, z), 10, 2, "79451f")
+			_lathe(Vector3(x, 19, z), 9, 3, "f5d383", Vector3.ZERO, .79)
+			_box(Vector3(x, 20.7, z), Vector3(14, .6, 1.9), "79451f", Vector3(0, x * .04, 0))
 	for z in [-621, 335]:
 		_box(Vector3(0, 1, z), Vector3(1877, 2, 5), "bb8240")
 		_box(Vector3(0, 1, z + 7), Vector3(1877, 2, 2), "edb964")
@@ -332,48 +341,178 @@ func _gallery_table() -> void:
 	_box(Vector3(0, -51, 369), Vector3(1932, 6, 6), "bb8240")
 
 
+# A stock BoxMesh maps the entire board to each face, stretching long rails
+# into horizontal streaks. Cut a section of walnut at the scale of the timber.
+func _timber(box: BoxMesh, at: Vector3) -> ArrayMesh:
+	var data := box.get_mesh_arrays()
+	var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = data[Mesh.ARRAY_NORMAL]
+	var uv: PackedVector2Array = data[Mesh.ARRAY_TEX_UV]
+	var cut := Vector2(sin(at.x + at.y), cos(at.y + at.z)) * .055
+	for i in points.size():
+		var face := normals[i].abs().max_axis_index()
+		var along := (face + 1) % 3
+		var across := (face + 2) % 3
+		if box.size[across] > box.size[along]:
+			along = across
+			across = (face + 1) % 3
+		var scale := Vector2(maxf(1170., box.size[along]), maxf(530., box.size[across]))
+		uv[i] = Vector2(.5, .5) + cut + .875 * Vector2(points[i][along], points[i][across]) / scale
+	data[Mesh.ARRAY_TEX_UV] = uv
+	var timber := ArrayMesh.new()
+	timber.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data)
+	return timber
+
+
+# Batch the static fittings by material. Keep each bookcase separate for
+# culling at the seated and close-up cameras. Curtains and lights stay live.
+func _batch_stock(root: Node3D) -> void:
+	var brushes: Dictionary[Material, SurfaceTool] = {}
+	for piece in root.get_children():
+		if not piece is MeshInstance3D or not piece.mesh is PrimitiveMesh:
+			continue
+		var finish: Material = piece.material_override
+		if not brushes.has(finish):
+			brushes[finish] = SurfaceTool.new()
+			brushes[finish].begin(Mesh.PRIMITIVE_TRIANGLES)
+		var mesh: Mesh = piece.mesh
+		if mesh is BoxMesh and finish is StandardMaterial3D and finish.albedo_texture:
+			mesh = _timber(mesh, piece.position)
+		brushes[finish].append_from(mesh, 0, piece.transform)
+		piece.free()
+	for finish in brushes:
+		var stock := MeshInstance3D.new()
+		stock.mesh = brushes[finish].commit()
+		stock.material_override = finish
+		root.add_child(stock)
+
+
+func _joinery(mesh: Mesh, at: Vector3, shader: Shader, title: String) -> void:
+	var item := MeshInstance3D.new()
+	item.name = title
+	item.mesh = mesh
+	item.position = at
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("stage", _stage)
+	mat.set_shader_parameter("walnut", WOOD)
+	item.material_override = mat
+	_vessel.add_child(item)
+
+
 func _table() -> void:
 	if _stage == 2:
 		_gallery_table()
-	# Shared drawing surface and roller axes must match desk.gd hit tests.
-	var backing: String = ["634433", "184555", "153838"][_stage]
-	var border := "dcb070" if _stage == 0 else "edb964"
-	_box(Vector3(0, 2, -85), Vector3(1190, 4, 760), backing)
-	for x in [-587, 587]:
-		_box(Vector3(x, 4.6, -85), Vector3(2, 1, 747), border)
-	for z in [-456, 286]:
-		_box(Vector3(0, 4.6, z), Vector3(1174, 1, 2), border)
-	for x in [-551, 551]:
-		var angle := Vector3(90, 0, 0)
-		_lathe(Vector3(x, 22, -85), 20, 662, "e3c18b", angle)
-		_lathe(Vector3(x, 22, -85), 10, 730, "oakd6ab80", angle)
-		for dir in [-1, 1]:
-			var end: float = -85 + dir * 334
-			_lathe(Vector3(x, 22, end), 22, 8, "79451f", angle)
-			_lathe(Vector3(x, 22, end + dir * 6), 24, 5, "edb964", angle)
-			_lathe(Vector3(x, 22, end + dir * 13), 19, 10, "bb8240", angle)
-			_lathe(Vector3(x, 22, end + dir * 24), 14, 12, "oakcf9974", angle)
-			_lathe(Vector3(x, 22, end + dir * 32), 10, 6, "edb964", angle)
+		_batch_stock(_vessel)
+	# Thin dressed face above the planks and below the desk-prop contact patches.
+	var face := PlaneMesh.new()
+	face.size = Vector2(1930, 1005) if _stage == 2 else Vector2(1918, 997)
+	_joinery(
+		face, Vector3(0, .4, -142.5), preload("res://game/tabletop.gdshader"), "Dressed planks"
+	)
+	var pad := BoxMesh.new()
+	pad.size = Vector3(1190, 4, 760)
+	_joinery(pad, Vector3(0, 2, -85), preload("res://game/desk_pad.gdshader"), "Chart pad")
+
+
+# All turned stock, including the tied spare charts, in a single indexed surface.
+# Axial distance, radius, and finish for the cut leading to that point.
+func _turn(
+	brush: SurfaceTool, offset: int, at: Vector3, axis: Basis, profile: Array, extent: float
+) -> int:
+	var start := Vector2(profile[0][0], profile[0][1])
+	for i in range(1, profile.size()):
+		var row: Array = profile[i]
+		var stop := Vector2(row[0], row[1])
+		var tangent := (stop - start).normalized()
+		brush.set_uv2(Vector2(row[2], extent))
+		for j in SIDES + 1:
+			var ang := TAU * j / SIDES
+			var radius := axis.x * cos(ang) + axis.y * sin(ang)
+			brush.set_normal(radius * tangent.x - axis.z * tangent.y)
+			for p: Vector2 in [start, stop]:
+				brush.set_uv(Vector2(ang, p.x))
+				brush.add_vertex(at + axis.z * p.x + radius * p.y)
+			if j > 0:
+				for index in [0, 1, 3, 3, 2, 0]:
+					brush.add_index(offset + index)
+				offset += 2
+		offset += 2
+		start = stop
+	return offset
 
 
 func _accessories() -> void:
-	# Spare charts laid behind the main parchment.
+	var brush := SurfaceTool.new()
+	brush.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var offset := 0
+	var collar := Stock.EBONY if _stage == 0 else Stock.ENAMEL
+	for x in [-551, 551]:
+		var hub := Vector3(x, 22, -85)
+		offset = _turn(
+			brush, offset, hub, Basis.IDENTITY, [[-331, 20], [331, 20, Stock.PAPER]], 331
+		)
+		for side in [1, -1]:
+			var axis := Basis(Vector3.UP, PI) if side < 0 else Basis.IDENTITY
+			offset = _turn(
+				brush,
+				offset,
+				hub + axis.z * 331,
+				axis,
+				[
+					[0, 20],
+					[0, 21, Stock.BRONZE],
+					[1, 22, Stock.BRASS],
+					[3, 22, Stock.BRASS],
+					[4, 20, Stock.BRONZE],
+					[10, 20, collar],
+					[11, 22, Stock.BRASS],
+					[13, 22, Stock.BRASS],
+					[14, 21, Stock.BRONZE],
+					[14, 17, Stock.BRONZE],
+					[16, 17, Stock.BRASS],
+					[18, 14, Stock.BRASS],
+					[19, 11, Stock.BRONZE],
+					[21, 11, Stock.EBONY],
+					[23, 14, Stock.EBONY],
+					[26, 15, Stock.EBONY],
+					[29, 14, Stock.EBONY],
+					[30, 13, Stock.BRASS],
+					[31, 13, Stock.BRASS],
+					[32, 11, Stock.BRONZE],
+					[32, 8, Stock.BRONZE],
+					[34, 7, Stock.BRASS],
+					[35, 0, Stock.BRASS]
+				],
+				35
+			)
 	for i in _stage + 1:
-		var x: float = 230 + i * 5
-		var y: float = 21 if i != 2 else 55
-		var z: float = -537 if i == 2 else -559 + i * 43
-		var axis := Vector3(0, 0, 90)
-		_lathe(Vector3(x, y, z), 21, 391 - 8 * i, "c6975e" if i == 0 else "ebd09c", axis)
-		for a in [-1, 1]:
-			_lathe(Vector3(x + a * 124, y, z), 22, 9, "753727", axis)
-			for r in [15, 10, 5]:
-				_lathe(
-					Vector3(x + a * (196 - 4 * i), y, z),
-					r,
-					1.8,
-					"a16e3a" if r == 10 else "d8ad78",
-					axis
-				)
+		var at := Vector3(230 + i * 5, 55 if i == 2 else 21, -537 if i == 2 else -559 + i * 43)
+		var half := 195.5 - i * 4.
+		offset = _turn(
+			brush,
+			offset,
+			at,
+			Basis(Vector3.UP, PI * .5),
+			[
+				[-half + 5, 0],
+				[-half, 20, Stock.LEAVES],
+				[-half + 1, 21, Stock.PAPER],
+				[-131, 21, Stock.PAPER],
+				[-130, 22, Stock.BRONZE],
+				[-118, 22, Stock.TAPE],
+				[-117, 21, Stock.BRONZE],
+				[117, 21, Stock.PAPER],
+				[118, 22, Stock.BRONZE],
+				[130, 22, Stock.TAPE],
+				[131, 21, Stock.BRONZE],
+				[half - 1, 21, Stock.PAPER],
+				[half, 20, Stock.PAPER],
+				[half - 5, 0, Stock.LEAVES]
+			],
+			half
+		)
+	_joinery(brush.commit(), Vector3.ZERO, preload("res://game/spindles.gdshader"), "Chart rollers")
 
 
 func set_horizon(

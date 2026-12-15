@@ -224,7 +224,7 @@ func _target(p: Vector2, radius: float, tint: Color) -> void:
 	draw_circle(p, radius, PAPER, true, -1, true)
 	draw_circle(p, radius, tint, false, 2.4, true)
 	if radius > 5:
-		draw_circle(p, 3, tint)
+		draw_circle(p, 3, tint, true, -1, true)
 
 
 func _cross(p: Vector2) -> void:

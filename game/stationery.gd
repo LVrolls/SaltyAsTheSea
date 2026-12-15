@@ -11,6 +11,7 @@ const IVORY := Color("ffeed3")
 const INK := Color("100e1b")
 const TEAL := Color("155960")
 
+var reading_glass: MeshInstance3D
 var _tool: SurfaceTool
 var _frame := Transform3D.IDENTITY
 var _rng := RandomNumberGenerator.new()
@@ -39,7 +40,80 @@ func _ready() -> void:
 		_frame = Transform3D(Basis(Vector3.UP, _rng.randf_range(0.0, 2.0)), at)
 		_coin()
 	_finish("Coins", Vector3(683, 0, 53), Vector3.ZERO, 0.35)
+	_reading_glass()
 	_tool = null
+
+
+## Turned brass frame and a lacquered handle on the same spindle.
+func _reading_glass() -> void:
+	_start()
+	_turn(
+		[
+			[-11, 51, BRONZE],
+			[-11, 57, BRASS],
+			[-9, 60, GOLD],
+			[-6, 60, BRONZE],
+			[-4, 59, TEAL],
+			[4, 59, BRONZE],
+			[6, 60, BRASS],
+			[9, 60, LIGHT],
+			[11, 58, GOLD],
+			[11, 55, BRONZE],
+			[10, 54, LIGHT],
+			[10, 52, BRASS],
+			[7, 50, BRONZE],
+			[-11, 51, BRONZE]
+		],
+		64
+	)
+	var rose := Color("853619")
+	_frame = Transform3D(Basis(Vector3.BACK, -PI * .5), Vector3.ZERO)
+	_turn(
+		[
+			[56, 10, BRONZE],
+			[66, 11, GOLD],
+			[69, 11, BRASS],
+			[71, 7, BRONZE],
+			[79, 7, GOLD],
+			[80, 12, BRASS],
+			[86, 12, BRONZE],
+			[87, 13, GOLD],
+			[91, 13, BRONZE],
+			[94, 10, rose],
+			[114, 9, rose],
+			[159, 13, rose],
+			[179, 12, BRONZE],
+			[180, 13, GOLD],
+			[184, 13, TEAL],
+			[194, 12, GOLD],
+			[197, 12, BRASS],
+			[200, 8, BRONZE],
+			[202, 0, BRASS]
+		],
+		24
+	)
+	for y in [99., 103., 162., 166.]:
+		_band(y, 10.5 if y < 110 else 13.2, 1.6, GOLD, 24)
+	_finish("Loupe", Vector3(-354, 13.5, -527), Vector3(0, -10, 0), .28)
+	reading_glass = get_node("Loupe")
+	var lens := MeshInstance3D.new()
+	var disc := PlaneMesh.new()
+	disc.size = Vector2(102, 102)
+	lens.position.y = 5.
+	lens.mesh = disc
+	var glass := ShaderMaterial.new()
+	glass.shader = preload("res://game/crystal.gdshader")
+	lens.material_override = glass
+	lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	reading_glass.add_child(lens)
+
+
+func on_glass(eye: Vector3, dir: Vector3) -> bool:
+	var at = Plane(Vector3.UP, reading_glass.position.y).intersects_ray(eye, dir)
+	if at == null:
+		return false
+	var p := reading_glass.to_local(at)
+	return p.length() < 63. or (p.x > 52. and p.x < 205. and absf(p.z) < 18.)
 
 
 func _start() -> void:
@@ -202,7 +276,9 @@ func _book(x: float, z: float, height: float, color: Color, gilded: bool) -> voi
 			var d := corner + across * 4
 			_quad(a, b, c, d, GOLD if sign_x * sign_z > 0 else BRASS)
 			for pair in [[a, d], [b, c], [c, d]]:
-				_quad(pair[0], pair[1], pair[1] + Vector3.DOWN * 5, pair[0] + Vector3.DOWN * 5, BRASS)
+				_quad(
+					pair[0], pair[1], pair[1] + Vector3.DOWN * 5, pair[0] + Vector3.DOWN * 5, BRASS
+				)
 			if gilded:
 				var mark := corner + (across + depth) * 21
 				_rose(mark + Vector3.UP * .25, 10)

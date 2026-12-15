@@ -34,6 +34,7 @@ var yard := preload("res://ui/shipyard.gd").new()
 var pieces := preload("res://ui/piece_box.gd").new()
 var tray := preload("res://game/ship_tray.gd").new()
 var exchange := preload("res://ui/exchange.gd").new()
+var loupe := preload("res://game/loupe.gd").new()
 var deck := preload("res://ui/deck_case.gd").new()
 var flight := preload("res://game/card_flight.gd").new()
 var discard_page := 0
@@ -120,6 +121,8 @@ func _ready() -> void:
 	# immediately so the tray cannot slide under the tools for one frame.
 	desk.projection_changed.connect(tray.anchor_to_lens)
 	desk.projection_changed.connect(hand.anchor_to_lens)
+	add_child(loupe)
+	loupe.setup(self)
 	add_child(ruler)
 	ruler.setup(self)
 	add_child(printshop)
@@ -321,6 +324,9 @@ func _hand_input(event: InputEvent) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if modal == "loupe":
+		loupe.input(event)
+		return
 	if flight.intercept(event):
 		return
 	if modal == "decks":
@@ -398,6 +404,8 @@ func _input(event: InputEvent) -> void:
 			)
 		elif hidden_ui or desk.inspecting:
 			return
+		elif event.keycode == KEY_L:
+			act("loupe")
 		elif event.keycode == KEY_D and v.phase in ["port", "sailing"]:
 			act("decks")
 		elif event.keycode == KEY_P:
@@ -477,6 +485,15 @@ func _input(event: InputEvent) -> void:
 			return
 		if hidden_ui or _right_down:
 			return
+		if event.button_index == MOUSE_BUTTON_MIDDLE:
+			if (
+				event.pressed
+				and modal == ""
+				and hud.hit(event.position) == ""
+				and on_sheet(event.position)
+			):
+				loupe.open(desk.paper_at(event.position))
+			return
 		if event.button_index != MOUSE_BUTTON_LEFT:
 			return
 		if not event.pressed:
@@ -518,11 +535,12 @@ func _input(event: InputEvent) -> void:
 		elif id != "":
 			act(id)
 		elif modal == "":
-			if story.inland() and not story.briefed:
-				act("talk")
-				return
 			var prop := desk.prop_at(event.position)
-			if prop != "":
+			if prop == "loupe":
+				act("loupe")
+			elif story.inland() and not story.briefed:
+				act("talk")
+			elif prop != "":
 				_instrument(prop)
 			elif on_sheet(event.position):
 				_on_paper(desk.paper_at(event.position), event.shift_pressed)
@@ -548,6 +566,8 @@ func _notification(what: int) -> void:
 		and hand.held >= 0
 	):
 		_put_back_card()
+	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT]:
+		loupe.dragging = false
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		pieces.cancel()
 		ruler.cancel_drag()
@@ -973,6 +993,12 @@ func act(id: String) -> void:
 			hud.queue_redraw()
 		return
 	if id == "":
+		return
+	if modal == "loupe":
+		loupe.action(id)
+		return
+	if id == "loupe":
+		loupe.open()
 		return
 	if modal == "decks":
 		_deck_action(id)

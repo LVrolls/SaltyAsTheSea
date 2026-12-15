@@ -224,6 +224,9 @@ func _draw() -> void:
 		return
 	if g.hidden_ui or g.desk.inspecting:
 		return
+	if g.modal == "loupe":
+		g.loupe.Frame.draw(self, g.loupe)
+		return
 	if g.modal == "stamp":
 		g.printshop.draw_case(self)
 		return
@@ -342,6 +345,7 @@ func _river() -> void:
 			"paper",
 			18
 		)
+		_button("loupe", Rect2(741, 20, 193, 45), "观物镜  L", true, "chosen")
 		_button("help", Rect2(1224, 20, 155, 45), "航海手册", true, "quiet")
 		_button("view", Rect2(1394, 20, 171, 45), "回到座位  Tab", true, "chosen", 17)
 		_box(Rect2(1171, 112, 394, 834), Color("0b2429fa"), GOLD, 10, 2)
@@ -364,6 +368,7 @@ func _river() -> void:
 			_button("tool4", Rect2(924, 833, 179, 61), "撤销  ·  右键", true, "quiet", 17)
 		return
 	_header(Story.STOPS[chapter], "白帆海  ·  芦叶舟")
+	_tab("loupe", Rect2(1415, 169, 192, 58), "观物镜  L", Color("175356"), 20)
 	_tab("practice", Rect2(1415, 241, 192, 58), "试推筹码", Color("25605a"), 20)
 	_tab("fleet", Rect2(1415, 313, 192, 58), "看船模  G", Color("88391b"), 20)
 	_tab("measure", Rect2(1415, 385, 192, 58), "领航练习  R", Color("83602b"), 19)
@@ -401,6 +406,7 @@ func _move_buttons(r: Rect2) -> void:
 
 func _chart_view() -> void:
 	_header()
+	_tab("loupe", Rect2(1305, 80, 135, 45), "观物镜 L", Color("185255"), 17)
 	_tab("measure", Rect2(10, 101, 116, 45), "量尺 R", Color("83602b"), 17)
 	_tab("stamp", Rect2(130, 101, 116, 45), "图章 P", Color("305a4f"), 17)
 	_tools()
@@ -422,7 +428,7 @@ func _chart_view() -> void:
 
 func _tab(id: String, r: Rect2, title: String, colour: Color, sz := 18) -> void:
 	# Cloth tabs sewn around the desk and stamped with a brass eyelet.
-	if hover == id:
+	if hover == id or (id == "loupe" and _prop == "loupe"):
 		colour = colour.lightened(.12)
 	_box(Rect2(r.position + Vector2(1, 5), r.size), Color("150b06a9"), Color.TRANSPARENT, 7)
 	_box(r, colour, Color("522e1f"), 7, 2)
@@ -457,6 +463,7 @@ func _header(title: String = "", subtitle: String = "") -> void:
 func _captain() -> void:
 	_header()
 	_tab("measure", Rect2(-5, 396, 148, 49), "量海图  R", Color("83602b"), 19)
+	_tab("loupe", Rect2(-5, 507, 148, 49), "观物镜  L", Color("185255"), 19)
 	_tab("stamp", Rect2(-5, 451, 148, 49), "图章  P", Color("305a4f"), 19)
 	if v.phase in ["port", "sailing"]:
 		g.pieces.shelf(self)
@@ -771,7 +778,10 @@ func _modal() -> void:
 		"journal":
 			preload("res://ui/captains_log.gd").draw(self)
 		"help":
-			_panel("航海手册", "滚轮或 Tab 切换视角   /   右键拖动抬头环顾   /   G 看船模   /   H 隐藏界面   /   F11 全屏")
+			_panel(
+				"航海手册",
+				"滚轮或 Tab 切视角   /   右拖环顾   /   G 船模   /   L 观物镜   /   中键放大纸面   /   H 净景   /   F11 全屏"
+			)
 			_button("rule_lesson", Rect2(727, 194, 259, 49), "领航练习  ·  不存档", true, "paper", 19)
 			_button("practice", Rect2(1001, 194, 255, 49), "试推筹码  ·  不存档", true, "paper", 19)
 			_button("try_decks", Rect2(512, 194, 200, 49), "试翻牌  ·  不存档", true, "paper", 19)

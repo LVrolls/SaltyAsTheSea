@@ -1,6 +1,8 @@
 extends Node
 ## The watch advances with the four-hour sailing turn, never with real time.
 ## Reloading a saved turn reconstructs the same light without replaying the strike.
+signal light_changed(night: float, flash: float)
+
 const Leviathan = preload("res://game/leviathan.gd")
 const START := 8.
 const HOURS := 4.
@@ -65,3 +67,5 @@ func show_hour(when: float, surge := 0.) -> void:
 	_paper.set_shader_parameter("shadow", shadow)
 	_paper.set_shader_parameter("lamplight", _lamp.lit)
 	_paper.set_shader_parameter("glazing", _sky.cabin._stage != 0)
+	_paper.set_shader_parameter("soft_light", soft)
+	light_changed.emit(gloom, flash)

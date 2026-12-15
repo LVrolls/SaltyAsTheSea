@@ -95,8 +95,7 @@ func build(ink: Node2D) -> void:
 	add_child(_stationery)
 	viewport = SubViewport.new()
 	viewport.disable_3d = true
-	viewport.size = Vector2i(SHEET * 2)
-	ink.scale = Vector2(2, 2)
+	set_ink_resolution(ink, 2)
 	viewport.transparent_bg = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	add_child(viewport)
@@ -111,6 +110,15 @@ func build(ink: Node2D) -> void:
 	add_child(harbor)
 	add_child(watch)
 	watch.setup(paper_material, scenery, bounce, _materials)
+	watch.light_changed.connect(village.set_light)
+	watch.light_changed.connect(harbor.set_light)
+
+
+func set_ink_resolution(ink: Node2D, factor: int) -> void:
+	viewport.size = Vector2i(SHEET * factor)
+	viewport.oversampling_override = float(factor)
+	ink.scale = Vector2.ONE * factor
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _chart_surface() -> void:
@@ -135,6 +143,7 @@ func _chart_surface() -> void:
 	var page := MeshInstance3D.new()
 	page.name = "Captain's chart"
 	page.mesh = plane
+	page.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	page.position = _on_table(SHEET * .5)
 	add_child(page)
 
@@ -177,7 +186,11 @@ func prop_at(screen: Vector2) -> String:
 		return "lamp"
 	if AABB(Vector3(-815, 0, -141), Vector3(232, 64, 232)).intersects_ray(eye, dir) != null:
 		return "compass"
+	if _stationery.on_glass(eye, dir):
+		return "loupe"
 	for item: MeshInstance3D in _stationery.get_children():
+		if item == _stationery.reading_glass:
+			continue
 		var bounds: AABB = item.transform * item.get_aabb()
 		if bounds.grow(6).intersects_ray(eye, dir) != null:
 			return "journal" if item.name in ["Spyglass", "Books", "Coins"] else "ink"
