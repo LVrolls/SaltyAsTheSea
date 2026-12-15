@@ -170,7 +170,7 @@ func _manifest(h) -> void:
 		h._wrap(1005, 489, "顺流经过柳堤和旧水闸，沿河到白帆港。", 21, h.INK, 265)
 		h._type(840, 598, "这艘小舟只走河道，不占用海上补给。", 21, h.INK, 448)
 		h._line(840, 628, 443)
-		h._type(840, 677, "抵达白帆港后，找阿澜接过归燕号。", 21, TOBACCO, 455, 0, true)
+		h._type(840, 677, "跟阿澜跑完长河，攒三百文买归燕号。", 21, TOBACCO, 455, 0, true)
 		return
 	var bonus: int = (2 if v.sponsored else 0) if sea else g.bonus()
 	var crew: int = v.build_id if sea else g.crew

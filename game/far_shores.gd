@@ -1,7 +1,9 @@
 extends "res://game/shores.gd"
 ## Open water takes its palette from the local conditions. Only a sighting
 ## can introduce a landmark. All presets are overridable in 窗景.json.
+const Atlas = preload("res://game/atlas.gd")
 const WATERS := ["霜鸦海", "北星海", "镜雾海", "落日海", "朝风海", "珊瑚海", "暖潮海", "烬火海"]
+const FEATURES := ["port", "fish", "ruin", "storm", "beast", "pirate"]
 # Coast, harbour, landmark, hidden landmark, hidden model, water, daylight, rain.
 const REGIONS := [
 	["floe", "灰鸦港", "浮冰岬", "铁钟岛", "bell", "396b88", .91, .24],
@@ -40,6 +42,33 @@ static func install(catalog: Dictionary) -> Array[String]:
 			catalog[r[i + 1]] = scene
 	catalog["青螺洲"] = {"地貌": "lagoon", "海水": "158f96", "晴空": .88, "商船": 0.}
 	catalog["漏沙礁"] = {"地貌": "bluff", "海水": "925a48", "晴空": .24, "商船": 0.}
+	# Keep the original named landmarks intact. Additional sightings share
+	# a lazy mesh per coast and activity, never one node per place. A site's
+	# shoal colour and daylight remain stable when approached from another side.
+	var tint := RandomNumberGenerator.new()
+	for site in Atlas.sites():
+		if catalog.has(site.name):
+			continue
+		var area := Atlas.title(Atlas.page(site.at))
+		var region := WATERS.find(area)
+		var coast: String = REGIONS[region][0] if region >= 0 else "strand"
+		var kind: String = coast + "_" + site.type if site.type in FEATURES else coast
+		if not models.has(kind):
+			models.append(kind)
+		var scene: Dictionary = (
+			catalog[area].duplicate()
+			if region >= 0
+			else {"海水": "146982", "晴空": .76, "日照": .68, "风雨": 0.}
+		)
+		tint.seed = site.name.hash()
+		var water := Color(scene["海水"])
+		var sand := Color("6bcbae") if site.type in ["fish", "port"] else Color("232147")
+		scene["海水"] = water.lerp(sand, tint.randf_range(.08, .31)).to_html(false)
+		scene["晴空"] = clampf(scene["晴空"] + tint.randf_range(-.08, .08), 0., 1.)
+		scene["日照"] = clampf(scene["日照"] + tint.randf_range(-.07, .07), 0., 1.)
+		scene["商船"] = .62 if site.type == "port" else 0.
+		scene["地貌"] = kind
+		catalog[site.name] = scene
 	return models
 
 
@@ -47,7 +76,7 @@ func build(kind: String) -> void:
 	_rng.seed = kind.hash()
 	_mesh = SurfaceTool.new()
 	_mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var land := kind.trim_suffix("_quay")
+	var land := kind.get_slice("_", 0)
 	match land:
 		"floe":
 			_pack_ice()
@@ -61,8 +90,19 @@ func build(kind: String) -> void:
 			_shoal(land)
 		"ember":
 			_caldera()
-	if kind.ends_with("_quay"):
-		_jetty(land)
+		_:
+			_strand()
+	match kind.get_slice("_", 1):
+		"quay", "port":
+			_jetty(land)
+		"fish":
+			_fishery()
+		"ruin":
+			_colonnade()
+		"storm", "beast":
+			_skerries(kind.ends_with("_storm"))
+		"pirate":
+			_lookout()
 	var obj := MeshInstance3D.new()
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_is_srgb = true
@@ -75,6 +115,69 @@ func build(kind: String) -> void:
 	obj.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(obj)
 	_mesh = null
+
+
+func _strand() -> void:
+	_mound(Vector3.ZERO, Vector3(15., 2.1, 5.), Color("e3bd74"), false, 16)
+	for i in 7:
+		var p := Vector3(i * 4.1 - 12., .8, -1.2)
+		var h := _rng.randf_range(2.5, 7.) * (1. - absf(p.x) * .032)
+		_mound(p, Vector3(4.3, h, 4.4), SLATE)
+		_mound(p + UP * h * .75, Vector3(3.4, h * .45, 3.), JADE.lerp(GREEN, _rng.randf()))
+	_skiff(Vector3(-13., 0., 6.))
+
+
+func _fishery() -> void:
+	# A sagging line of cork floats and two square lift nets drying offshore.
+	for i in 3:
+		var post := Vector3(-7. + 7. * i, -.5, 7.3)
+		_rod(post, post + UP * 6., .24, .16, WOOD)
+		_rod(post + UP * 5.6, post + UP * 6.1, .23, .23, RED)
+		if i == 2:
+			break
+		for j in 6:
+			var a := post + Vector3(j * 7. / 6., 5.2 - sin(j * PI / 6.), 0.)
+			var b := post + Vector3((j + 1) * 7. / 6., 5.2 - sin((j + 1) * PI / 6.), 0.)
+			_rod(a, b, .08, .08, IVORY, 4)
+			_rod(a, b + DOWN * 2.4, .045, .045, BONE, 3)
+			_rod(b, a + DOWN * 2.4, .045, .045, BONE, 3)
+			_mound(a, Vector3.ONE * .2, GOLD, false, 4)
+	_skiff(Vector3(10.5, 0., 8.))
+
+
+func _colonnade() -> void:
+	# Tide-worn stone foundations, with only one lintel left standing.
+	for i in 5:
+		var foot := Vector3(-9. + i * 4.5, -.6, 7.)
+		_mound(foot, Vector3(3.1, 2., 2.4), SLATE, false, 7)
+		var height := 7. if i in [1, 2] else _rng.randf_range(2.3, 5.6)
+		_rod(foot, foot + UP * height, 1.18, .86, CHALK, 8)
+		_block(foot + UP * height, Vector3(2.4, .65, 2.3), BONE)
+		if i == 1:
+			_block(foot + Vector3(2.25, 7.65, 0.), Vector3(7.2, 1., 2.), CHALK)
+
+
+func _skerries(squally: bool) -> void:
+	for i in 7:
+		var base := Vector3(-13. + i * 4.25, -.8, 6. + cos(i))
+		var h := _rng.randf_range(2.6, 6.2)
+		var tip := base + Vector3(1.9 if squally else -1.4, h, -.7)
+		_rod(base, tip, 2.4, .32, SLATE if squally else ASH, 5)
+		_rod(tip.lerp(base, .2), tip, .76, .32, SNOW if squally else RUST, 5)
+
+
+func _lookout() -> void:
+	var foot := Vector3(2., -.7, 7.2)
+	_mound(foot, Vector3(6., 3., 3.), SLATE, true)
+	for x: float in [-1.7, 1.7]:
+		for z: float in [-1.4, 1.4]:
+			var post := foot + Vector3(x, 1., z)
+			_rod(post, post + UP * 6., .34, .24, WOOD)
+			_rod(post, post + Vector3(-2. * x, 6., 0.), .18, .18, DARK)
+	var top := foot + UP * 7.
+	_block(top, Vector3(5.3, .84, 4.), WOOD)
+	_rod(top, top + UP * 5.2, .19, .13, WOOD)
+	_tri(top + UP * 5.2, top + Vector3(4.4, 4.3, 0.), top + UP * 3., ASH)
 
 
 func _pack_ice() -> void:

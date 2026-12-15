@@ -187,6 +187,7 @@ func _river() -> void:
 		await _choose("skip")
 	await _choose("river")
 	await _choose("agree")
+	preload("res://tests/canal_fixture.gd").finish(game)
 	game.desk.set_focus(false, false)
 	_check(game.story.ship == 1 and game.chart.strokes.size() == 1, "take delivery at port")
 	await _click(game.desk.screen_for(game.chart.pixel(GOAL)))

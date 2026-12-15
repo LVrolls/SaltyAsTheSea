@@ -2,7 +2,7 @@ extends "res://tests/measure_test.gd"
 ## Follow the oral directions, then work backwards from a handwritten landmark.
 const SHOAL := Vector2(3, 0)
 const LIGHTHOUSE := Vector2(6, 0)
-const EAST := Vector2(15, 0)
+const EAST := Vector2(preload("res://game/atlas.gd").SIZE.x, 0)
 const WRONG_SHOAL := Vector2(3, 1)
 
 

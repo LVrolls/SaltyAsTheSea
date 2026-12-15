@@ -310,6 +310,8 @@ func _river() -> void:
 		await _choose("skip")
 	await _choose("river")
 	await _choose("agree")
+	preload("res://tests/canal_fixture.gd").finish(game)
+	await _redraw()
 	game.desk.set_focus(false, false)
 	_check(game.story.ship == 1 and game.chart.strokes.size() == 1, "arrive with river ink")
 	await _click(_paper(GOAL))
@@ -519,7 +521,7 @@ func _scales() -> void:
 	_check(game.desk.focused and game.chart.zoomed, "restore the detail view")
 	await _choose("atlas")
 	await _choose("page5")
-	var east := Vector2(15, 0)
+	var east: Vector2 = game.Atlas.center(Vector2i.RIGHT)
 	await _measure(true)
 	_check(not game.hud.hits.has("rule_base"), "cannot select an off-page boat")
 	await _drag(_paper(east + A), _paper(east + B))
@@ -541,6 +543,58 @@ func _scales() -> void:
 	)
 	await _key(KEY_M)
 	await _choose("page4")
+
+
+func _moving_window() -> void:
+	# Turn a full page into a close-up straddling the east seam by using
+	# only the gestures available at the desk. A page change is never needed.
+	var simulation := _simulation()
+	game.desk.set_focus(true, false)
+	var start := _paper(Vector2(18, 0))
+	var end := _paper(Vector2(-14, 0))
+	_button(start, true, MOUSE_BUTTON_RIGHT)
+	_move(start, end, false)
+	_button(end, false, MOUSE_BUTTON_RIGHT)
+	await _redraw()
+	_check(game.chart.page == Vector2i.RIGHT, "right-drag continuously across the page edge")
+	var seam := Vector2(game.Atlas.SIZE.x * .5, .4)
+	var pointer := _paper(seam)
+	for i in 13:
+		await _click(pointer, MOUSE_BUTTON_WHEEL_UP)
+	_check(game.chart.magnification == 4., "wheel reaches a fourfold close-up")
+	_check(_paper(seam).distance_to(pointer) < .02, "wheel preserves the seam under the cursor")
+	var center: Vector2 = game.chart.view_center
+	var a := seam + Vector2.LEFT * .5
+	var b := seam + Vector2.RIGHT * .5
+	await _measure(true)
+	await _drag(_paper(a), _paper(b))
+	_span(a, b)
+	await _choose("rule_ink")
+	var line: PackedVector2Array = game.chart.strokes[-1]
+	_check(
+		line.size() == 2 and line[0].distance_to(a) < .001 and line[1].distance_to(b) < .001,
+		"one measured stroke across two sheets"
+	)
+	await _choose("rule_undo")
+	await _key(KEY_R)
+	await _reopen()
+	_check(
+		game.chart.view_center == center and game.chart.magnification == 4.,
+		"remember a seam close-up without moving the voyage"
+	)
+	await _key(KEY_HOME)
+	_check(game.chart.view_center == game.chart.marker, "return to the captain's own estimate")
+	for i in 5:
+		await _key(KEY_EQUAL)
+	await _measure(true)
+	var close := Vector2(.03, 0)
+	var free := Vector2(.08, 0)
+	_check(game.ruler._at(_paper(close)) == Vector2.ZERO, "snap to a visible pawn at 4x")
+	_check(game.ruler._at(_paper(free)).distance_to(free) < .001, "free aim outside pawn at 4x")
+	await _key(KEY_R)
+	await _key(KEY_0)
+	_check(game.chart.magnification == .25, "open the full page")
+	_check(game.chart.route == [GOAL] and _simulation() == simulation, "preserve voyage and plan")
 
 
 func _sailing() -> void:
@@ -679,6 +733,7 @@ func _run() -> void:
 	await _adjust_b()
 	await _port()
 	await _scales()
+	await _moving_window()
 	await _sailing()
 	await _pending()
 	game.queue_free()

@@ -399,7 +399,7 @@ func _pages() -> void:
 	await _key(KEY_ESCAPE)
 	_closed("blank east sheet")
 	await _choose("tool11")
-	await _click(_paper(Vector2(15, 0) + B))
+	await _click(_paper(game.Atlas.center(Vector2i.RIGHT) + B))
 	await _enter(["pin"])
 	await _key(KEY_L)
 	_closed("east sheet with one counter")

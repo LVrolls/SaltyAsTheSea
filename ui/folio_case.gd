@@ -30,7 +30,7 @@ static func _frame(h) -> void:
 
 # Removable pieces are drawn on the case. Neither goes to the printing press.
 static func _on_sheet(mini: Rect2, id: Vector2i, point: Vector2) -> Vector2:
-	var local := Chart.ORIGIN + (point - Atlas.center(id)) * Chart.MILE
+	var local := Chart.ORIGIN + (point - Atlas.center(id)) * Chart.MILE * Chart.MIN_ZOOM
 	return mini.position + mini.size * local / Vector2(1096, 605)
 
 
@@ -99,9 +99,7 @@ static func _mini(h, f, i: int) -> void:
 static func _overview(h, f) -> void:
 	var s = h.g.story
 	h._type(91, 113, "九 海 图 册", 34, BRASS, 286, 0, true)
-	h._type(
-		368, 109, "点海图查看大图" if s.inland() else "点海图翻到该页    ·    船棋与红叉只记录你的判断", 19, CREAM, 760, 2
-	)
+	h._type(368, 109, "点海图查看大图" if s.inland() else "点图翻页   ·   绘图时右拖移图，滚轮缩放", 19, CREAM, 760, 2)
 	for i in 9:
 		_mini(h, f, i)
 	h._slip(Rect2(1158, 85, 356, 550))
@@ -137,7 +135,7 @@ static func _overview(h, f) -> void:
 			19
 		)
 	else:
-		h._wrap(1186, 688, "渔村里可以翻阅和保存手稿。到白帆港领船后，就能换图航行。", 19, CREAM, 301)
+		h._wrap(1186, 688, "这里能查手稿。跑完运河买下海船，再去外海。", 19, CREAM, 301)
 	h._button("back", Rect2(1167, 820, 334, 65), "回到航海桌   M", true, "action", 21)
 
 

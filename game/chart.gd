@@ -1,23 +1,16 @@
 extends "res://game/chart_art.gd"
 ## This sheet knows only the navigator's drawing and the printed edition.
 ## Marks, courses and ink are world miles. Only an unfinished draft is in pixels.
+const Art = preload("res://game/chart_art.gd")
 const Cut = preload("res://game/seal_art.gd")
 const Ink = preload("res://game/ink.gd")
-const Atlas = preload("res://game/atlas.gd")
-const ORIGIN := Vector2(548, 305)
-const MILE := 60.0
-const LIMIT := Rect2(-7.5, -4, 15, 8)
 const LIGHT := Vector2(6, 0)
 # The village, levee, lock and river mouth live on the same sheet as the sea.
 # In the 4x detail view the harbour is at (866,257) on the table.
 const RIVER := [Vector2(-2.725, .6), Vector2(-1.875, -.125), Vector2(-.95, .425), Vector2.ZERO]
-const MOUTH := Vector2(866, 257)
-const CLOSE := 4.0
 
-var page := Vector2i.ZERO
 var official := false
 var tutorial := -1
-var zoomed := false
 var last_target := Vector2.INF
 var range_limit := 2.5
 var planning := true
@@ -36,53 +29,55 @@ var wake: Array[Vector2] = []
 # Only retain geometry that was drawn on the last frame.
 var _ink_cache: Dictionary[PackedVector2Array, Ink] = {}
 var _visible_ink: Dictionary[PackedVector2Array, Ink] = {}
+var _background: Control
+var _island: Art
+var _winds: Art
+
+
+func _ready() -> void:
+	# Retain the original vector engraving under a rectangular paper mask.
+	# Moving its canvas transform avoids rebuilding hundreds of paths on drag.
+	_background = Control.new()
+	_background.position = AREA.position
+	_background.size = AREA.size
+	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_background.clip_contents = true
+	_background.show_behind_parent = true
+	add_child(_background)
+	_winds = Art.new()
+	_winds.position = -AREA.position
+	_winds.focus_on(view_center, magnification)
+	_winds.draw.connect(_winds._rhumbs)
+	_background.add_child(_winds)
+	_island = Art.new()
+	_island.draw.connect(_island._estuary)
+	_background.add_child(_island)
 
 
 func record(_sights: Array[Dictionary]) -> void:
 	pass
 
 
-func pixel(world: Vector2) -> Vector2:
-	if zoomed:
-		return MOUTH + world * MILE * CLOSE
-	return (world - Atlas.center(page)) * MILE + ORIGIN
-
-
-func point(local: Vector2) -> Vector2:
-	if zoomed:
-		return (local - MOUTH) / (MILE * CLOSE)
-	return (local - ORIGIN) / MILE + Atlas.center(page)
-
-
-func contains(p: Vector2) -> bool:
-	if zoomed:
-		var px := pixel(p)
-		return (
-			p.is_finite()
-			and px.x >= AREA.position.x
-			and px.y >= AREA.position.y
-			and px.x <= AREA.end.x
-			and px.y <= AREA.end.y
-		)
-	var local := (p - Atlas.center(page)).abs()
-	return p.is_finite() and local.x <= LIMIT.end.x and local.y <= LIMIT.end.y
-
-
 func snap_waypoint(p: Vector2, grid := true) -> Vector2:
+	if not p.is_finite():
+		return p
 	var candidates: Array[Vector2] = []
 	if tutorial >= 0:
 		candidates.assign(RIVER)
-	elif page == Vector2i.ZERO:
+	else:
 		candidates.append(Vector2.ZERO)
 		if official:
-			for site in Atlas.public_sites(page):
+			for site in Atlas.public_sites(Vector2i.ZERO):
 				candidates.append(site.at)
 	for pin in pins:
 		candidates.append(pin.pos)
 	for mark in marks:
 		candidates.append(mark.pos)
 	var result := p.snapped(Vector2(0.05, 0.05)) if grid else p
-	var nearest := 0.43 / CLOSE if zoomed else 0.43
+	result = result.clamp(point(AREA.position), point(AREA.end))
+	# Keep a usable pickup radius at each scale. A small symbol on a wide
+	# chart must not pull the end of a short passage several miles off course.
+	var nearest := .43 * MILE / maxf(pixels_per_mile(), MILE * .5)
 	for site in candidates:
 		if contains(site) and p.distance_to(site) < nearest:
 			result = site
@@ -144,7 +139,7 @@ func _stroke(
 
 func _circle_of_reach() -> void:
 	var center := pixel(marker)
-	var radius := range_limit * MILE * (CLOSE if zoomed else 1.)
+	var radius := range_limit * pixels_per_mile()
 	var count := clampi(roundi(TAU * radius / 13.0), 16, 350)
 	var lines := PackedVector2Array()
 	for i in count:
@@ -271,10 +266,13 @@ func _annotation(mark: Dictionary) -> void:
 		var end := Vector2(x - signf(x - p.x) * w * .44, y + 5)
 		draw_line(p, end, Color("174d4ed0"), 1.35, true)
 	if not mark.has("cut"):
-		draw_circle(p, 6.4, PAPER, true, -1, true)
-		draw_circle(p, 5., TEAL, true, -1, true)
-		draw_circle(p + Vector2(.35, -.35), 2.25, PAPER, true, -1, true)
-		draw_arc(p, 5.2, .55, 2.95, 12, Color("102929"), 1.35, true)
+		if AREA.grow(-7).has_point(p):
+			draw_circle(p, 6.4, PAPER, true, -1, true)
+			draw_circle(p, 5., TEAL, true, -1, true)
+			draw_circle(p + Vector2(.35, -.35), 2.25, PAPER, true, -1, true)
+			draw_arc(p, 5.2, .55, 2.95, 12, Color("102929"), 1.35, true)
+		else:
+			_target(p, 5., TEAL)
 	draw_set_transform(Vector2(x, y), -.034)
 	_label(Vector2.ZERO, mark.name, 21, Color("192324"), w, true)
 	var half := w * .43
@@ -284,22 +282,129 @@ func _annotation(mark: Dictionary) -> void:
 	draw_set_transform(Vector2.ZERO)
 
 
+func _show_coast() -> void:
+	var origin := pixel(Vector2.ZERO)
+	_island.position = origin - ORIGIN * magnification - AREA.position
+	if _island.scale != Vector2.ONE * magnification:
+		_island.scale = Vector2.ONE * magnification
+		_island.queue_redraw()
+	var coast := Rect2(origin - Vector2(223, 67) * magnification, Vector2(236, 167) * magnification)
+	_island.visible = AREA.intersects(coast)
+	if _winds.view_center != view_center or _winds.magnification != magnification:
+		_winds.focus_on(view_center, magnification)
+	if _island.visible:
+		_shore_labels()
+	if (official or magnification < .8) and _home_visible():
+		_print_symbols(coast)
+
+
+func _home_visible() -> bool:
+	var half := AREA.size * .5 / pixels_per_mile()
+	return Rect2(-Atlas.SIZE * .5, Atlas.SIZE).intersects(Rect2(view_center - half, half * 2.))
+
+
+func _print_symbols(coast: Rect2) -> void:
+	# Reserve symbol footprints first. Priority names can then move to a
+	# different side of the icon instead of colliding at atlas scale.
+	var occupied: Array[Rect2] = [coast, _rose_box()]
+	var captions: Array[Dictionary] = []
+	if contains(marker):
+		var hull := Vector2(50, 68) * clampf(magnification, .45, 1.)
+		occupied.append(Rect2(pixel(marker) - hull, hull * 2.))
+	for mark in marks:
+		if contains(mark.pos):
+			occupied.append(caption_rect(mark))
+	for pin in pins:
+		if contains(pin.pos):
+			occupied.append(Rect2(pixel(pin.pos) - Vector2(13, 24), Vector2(26, 36)))
+	var sites: Array[Dictionary] = [{"at": Vector2.ZERO, "type": "port", "name": "白帆港"}]
+	if official:
+		sites = Atlas.public_sites(Vector2i.ZERO)
+	for site in sites:
+		if (site.at == Vector2.ZERO and magnification >= .8) or not contains(site.at):
+			continue
+		var p := pixel(site.at)
+		var port: bool = site.type == "port"
+		var room := AREA.size * .5 - (p - ORIGIN).abs()
+		var radius := 36. if port else 26.
+		var factor := minf(clampf(pow(magnification, .66), .38, 1.), minf(room.x, room.y) / radius)
+		if factor >= .18:
+			_public_site(p, site.name, site.type, factor)
+		else:
+			_target(p, 4., RUST if port else TEAL)
+		var margin := Vector2.ONE * maxf(5., radius * factor)
+		occupied.append(Rect2(p - margin, 2. * margin))
+		captions.append({"p": p, "name": site.name, "port": port, "r": margin.x})
+	for port in [true, false]:
+		for entry in captions:
+			if entry.port == port:
+				_site_caption(entry, occupied)
+
+
+func _site_caption(entry: Dictionary, occupied: Array[Rect2]) -> void:
+	var size := roundi(
+		lerpf(14., 21. if entry.port else 19., clampf((magnification - .25) / .75, 0., 1.))
+	)
+	var dims := Vector2(size * entry.name.length() + 6., size + 6.)
+	var gap: Vector2 = dims * .5 + Vector2.ONE * (entry.r + 2.)
+	var offsets := [Vector2.DOWN, Vector2.UP, Vector2.RIGHT, Vector2.LEFT]
+	# The home port sits on the east tip of a densely printed river island.
+	# A northeast caption can clear both the coast and a moored ship.
+	if entry.name == "白帆港":
+		offsets.append_array([Vector2(.42, -1.45), Vector2(.32, -1.85), Vector2(1.1, 1.)])
+	offsets.append_array([Vector2(.65, -1), Vector2(-.65, -1), Vector2(.65, 1), Vector2(-.65, 1)])
+	for side in offsets:
+		var box := Rect2(entry.p + gap * side - dims * .5, dims)
+		if not AREA.encloses(box) or occupied.any(func(rect: Rect2): return rect.intersects(box)):
+			continue
+		occupied.append(box)
+		var tint := RUST if entry.port and entry.name != "白帆港" else TEAL
+		if absf(side.y) > 1.:
+			var edge: Vector2 = entry.p.clamp(box.position, box.end)
+			var line_start: Vector2 = entry.p.move_toward(edge, entry.r)
+			draw_line(line_start, edge, FADED, 1.3, true)
+		_label(box.get_center() + Vector2(0., size * .37), entry.name, size, tint, dims.x, true)
+		break
+
+
+# The join belongs to the paper. Labels are determined entirely by which
+# two sheets are spread across the desk, even if the boat is elsewhere.
+func _joins() -> void:
+	for axis in 2:
+		for side in [-1, 1]:
+			var world := view_center
+			world[axis] = Atlas.SIZE[axis] * .5 * side
+			var pos := pixel(world)
+			if pos[axis] < AREA.position[axis] + 3 or pos[axis] > AREA.end[axis] - 3:
+				continue
+			var offset := Vector2.RIGHT if axis == 0 else Vector2.DOWN
+			var span := offset.orthogonal() * AREA.size[1 - axis] * .5
+			draw_line(
+				pos - span - offset * 1.8, pos + span - offset * 1.8, Color("5e341a33"), 3., true
+			)
+			draw_line(
+				pos - span + offset * 1.7, pos + span + offset * 1.7, Color("fff4cd85"), 2., true
+			)
+			draw_dashed_line(pos - span, pos + span, Color("86351a99"), 1.35, 7., true, true)
+			for way in [-1, 1]:
+				var at: Vector2 = pos + offset * way * (55. if axis == 0 else 17.)
+				at += Vector2(0., 144.) if axis == 0 else Vector2(-288., 5.)
+				if not AREA.grow_individual(-45., -18., -45., -5.).has_point(at):
+					continue
+				var name := Atlas.title(Atlas.page(world + offset * way))
+				_label(at, name, 17, VERMILION, 88, true)
+
+
 func _draw() -> void:
+	_background.visible = not zoomed
 	if zoomed:
 		_river_land()
 	else:
-		_rhumbs()
-		if page == Vector2i.ZERO:
-			_estuary()
-			if official:
-				for site in Atlas.public_sites(page):
-					if site.at != Vector2.ZERO:
-						_public_site(pixel(site.at), site.name, site.type)
+		_show_coast()
+		_joins()
 	if planning and marker.is_finite() and range_limit > 0:
 		_circle_of_reach()
-	var edition := (
-		"河口局部  ×4" if zoomed else ("海图正本" if official and page == Vector2i.ZERO else "船长手绘海图")
-	)
+	var edition := "河口局部  ×4" if zoomed else ("海图正本" if official and _home_visible() else "船长手绘海图")
 	_frame(Atlas.title(page), edition, pixel(Vector2.ZERO), zoomed)
 	for stroke in strokes:
 		_stroke(stroke, TEAL, 3.7 if zoomed else 2.9, true, true)

@@ -15,6 +15,7 @@ const SHEET := Vector2(1096, 605)
 const ORIGIN := Vector3(-548, 6, -416)
 const DEPTH := 662.0
 const EYE := Vector3(0, 912, 605)
+const LOOKOUT_EYE := Vector3(0, 535, -255)
 const PITCH := 55.85
 const FOV := 48.5
 const TRAVEL_EYE := Vector3(0, 965, 423)
@@ -199,9 +200,13 @@ func prop_at(screen: Vector2) -> String:
 
 func _pose(t: float) -> void:
 	_lean = t
-	camera.position = EYE.lerp(LEAN, t) + Vector3(0, 60, 0) * sin(t * PI)
+	# Looking up from the table brings the eye level with the stern light.
+	# Turning in place here would hide the horizon behind the rolled canvas.
+	var lookout := smoothstep(14., 53., _look.y)
+	var seat := EYE.lerp(LEAN, t) + Vector3(0, 60, 0) * sin(t * PI)
+	camera.position = seat.lerp(LOOKOUT_EYE, lookout)
 	camera.rotation_degrees = Vector3(-lerpf(PITCH, 70, t) + _look.y, _look.x, 0)
-	camera.fov = lerpf(FOV, 55, t) + maxf(_look.y, 0.) * .33
+	camera.fov = lerpf(lerpf(FOV, 55, t) + maxf(_look.y, 0.) * .33, 53., lookout)
 	projection_changed.emit()
 
 
@@ -373,11 +378,16 @@ func _carry(id: int, foot: Vector3, radius: float) -> void:
 func arrange(sheet, drag_index := -1, drag_pos := Vector2.ZERO, from_box := -1) -> void:
 	# Only two already printed features have miniatures. Neither follows
 	# a sighting, the current sea area or the simulated position.
-	var home: bool = sheet.page == Vector2i.ZERO and not sheet.zoomed
-	village.visible = home
-	harbor.visible = home
-	village.position = _on_table(Vector2(434, 264))
-	harbor.position = _on_table(Vector2(504, 250))
+	var home: bool = not sheet.zoomed
+	var v_at: Vector2 = sheet.pixel(Vector2(-114, -41) / 60.)
+	var h_at: Vector2 = sheet.pixel(Vector2(-44, -55) / 60.)
+	var scale_on_paper: float = clampf(sheet.magnification, .25, 2.)
+	village.visible = home and sheet.AREA.has_point(v_at)
+	harbor.visible = home and sheet.AREA.has_point(h_at)
+	village.position = _on_table(v_at)
+	village.scale = Vector3.ONE * scale_on_paper
+	harbor.position = _on_table(h_at)
+	harbor.scale = Vector3.ONE * scale_on_paper
 	boat.set_stage(scenery.cabin._stage)
 	# A rack preview occupies the next free slot only in the rendering batch.
 	# On release that same slot can settle without duplicating the new counter.
@@ -404,7 +414,11 @@ func arrange(sheet, drag_index := -1, drag_pos := Vector2.ZERO, from_box := -1) 
 	boat.visible = sheet.contains(marker)
 	if boat.visible:
 		# Let the village and lock remain readable on the overview during lessons.
-		boat.scale = Vector3.ONE * (0.97 if sheet.tutorial >= 0 and not sheet.zoomed else 1.48)
+		boat.scale = (
+			Vector3.ONE
+			* (0.97 if sheet.tutorial >= 0 and not sheet.zoomed else 1.48)
+			* clampf(sheet.magnification, .48, 1.)
+		)
 		place(sheet.pixel(marker), false)
 	if active >= 0:
 		for item in entries:

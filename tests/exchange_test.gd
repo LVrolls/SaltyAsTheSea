@@ -279,6 +279,7 @@ func _launch() -> void:
 	g.story.river = 3
 	g.act("river")
 	g.act("agree")
+	preload("res://tests/canal_fixture.gd").finish(g)
 	g.act("page4")
 	g.act("tool0")
 	g._on_paper(g.chart.pixel(GOAL))

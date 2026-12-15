@@ -13,6 +13,12 @@ const Atlas = preload("res://game/atlas.gd")
 const PREVIEW_SECONDS := 10.
 const WELCOME := "从白帆港画出第一段航向。每次最远 2.5 海里。"
 var story := Story.new()
+var canal := Story.Canal.new()
+var river_run := preload("res://game/canal_run.gd").new()
+var shore := preload("res://ui/shore_case.gd").new()
+var _panning := false
+var _shift_pan := false
+var _pan_origin := Vector2.ZERO
 var speaker := 0
 var alternate := false
 var log_page := 0
@@ -84,6 +90,10 @@ func _ready() -> void:
 		desk.watch.soft = prefs.get("soft_light", false)
 		message = str(prefs.get("message", WELCOME))
 		story.restore(prefs.get("story", {}))
+		if prefs.has("view_center"):
+			chart.focus_on(prefs.view_center, prefs.zoom)
+		elif not story.inland():
+			chart.focus_on(chart.marker)
 	if story.inland():
 		chart.marker = Chart.RIVER[story.river]
 		chart.page = Vector2i.ZERO
@@ -148,9 +158,14 @@ func _ready() -> void:
 	desk.place(chart.pixel(chart.marker), false)
 	_resting_view()
 	_refresh(false)
+	if story.trading and modal == "":
+		river_run.open(self)
 
 
 func _refresh(persist := true) -> void:
+	if modal == "canal":
+		river_run._refresh(persist)
+		return
 	chart.show_tip = false
 	chart.tutorial = story.river if story.inland() else -1
 	chart.range_limit = Story.MILES[2 if story.ship == 2 else 1]
@@ -212,6 +227,8 @@ func _checkpoint() -> void:
 				"soft_light": desk.watch.soft,
 				"sponsor": sponsor,
 				"message": message,
+				"view_center": chart.view_center,
+				"zoom": chart.magnification,
 				"story": story.pack()
 			}
 		)
@@ -252,7 +269,7 @@ func lesson_help() -> String:
 		"点选柳堤，按「顺流出发」。",
 		"按住左键，从柳堤沿河画到旧水闸。",
 		"在浅滩旁画一笔，随后点白帆港。" if chart.strokes.is_empty() else "记号已留好。点选白帆港。",
-		"与领航员阿澜交谈，换上出海的船。"
+		"找阿澜接货，沿运河挣船钱。"
 	][story.river]
 
 
@@ -329,6 +346,30 @@ func _hand_input(event: InputEvent) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if modal == "canal":
+		river_run.input(event)
+		return
+	if modal == "shore":
+		shore.input(event)
+		return
+	if _panning:
+		if event is InputEventMouseMotion:
+			var local := desk.paper_at(event.position)
+			if chart.pan_by(local - _pan_origin):
+				_refresh(false)
+			_pan_origin = local
+		elif (
+			(
+				event is InputEventMouseButton
+				and not event.pressed
+				and event.button_index == (MOUSE_BUTTON_LEFT if _shift_pan else MOUSE_BUTTON_RIGHT)
+			)
+			or (event is InputEventKey and event.keycode == KEY_ESCAPE)
+		):
+			_panning = false
+			Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+			_checkpoint()
+		return
 	if modal == "trial":
 		trial.input(event)
 		return
@@ -412,6 +453,26 @@ func _input(event: InputEvent) -> void:
 			)
 		elif hidden_ui or desk.inspecting:
 			return
+		elif event.keycode == KEY_C:
+			act("canal")
+		elif event.keycode == KEY_S:
+			act("shore")
+		elif (
+			not story.inland()
+			and (
+				event.keycode
+				in [KEY_EQUAL, KEY_PLUS, KEY_KP_ADD, KEY_MINUS, KEY_KP_SUBTRACT, KEY_0, KEY_HOME]
+			)
+		):
+			match event.keycode:
+				KEY_0:
+					act("wide")
+				KEY_HOME:
+					act("find")
+				KEY_MINUS, KEY_KP_SUBTRACT:
+					act("farther")
+				_:
+					act("closer")
 		elif event.keycode == KEY_B:
 			act("trial")
 		elif event.keycode == KEY_L:
@@ -449,6 +510,20 @@ func _input(event: InputEvent) -> void:
 		elif event.is_action_pressed("ui_undo"):
 			act("tool4")
 	elif event is InputEventMouseMotion:
+		if (
+			_right_down
+			and desk.focused
+			and modal == ""
+			and not story.inland()
+			and not chart.zoomed
+			and chart.draft.is_empty()
+			and _drag == -1
+			and event.position.distance_to(_press) > 4
+			and on_sheet(_press)
+		):
+			_start_pan(false, _press)
+			_input(event)
+			return
 		if _drag != -1:
 			if _can_drop(event.position):
 				_drag_to = chart.point(desk.paper_at(event.position))
@@ -490,7 +565,16 @@ func _input(event: InputEvent) -> void:
 			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]
 		):
 			var toward: bool = event.button_index == MOUSE_BUTTON_WHEEL_UP
-			if toward != desk.focused:
+			if (
+				not story.inland()
+				and not chart.zoomed
+				and (desk.focused or event.ctrl_pressed)
+				and on_sheet(event.position)
+				and hud.hit(event.position) == ""
+			):
+				if _drag == -1 and chart.draft.is_empty() and not _right_down:
+					_zoom(desk.paper_at(event.position), 1.25 if toward else .8)
+			elif toward != desk.focused:
 				set_view(toward)
 			return
 		if hidden_ui or _right_down:
@@ -505,6 +589,19 @@ func _input(event: InputEvent) -> void:
 				loupe.open(desk.paper_at(event.position))
 			return
 		if event.button_index != MOUSE_BUTTON_LEFT:
+			return
+		if (
+			event.pressed
+			and event.shift_pressed
+			and modal == ""
+			and not story.inland()
+			and not chart.zoomed
+			and _drag == -1
+			and chart.draft.is_empty()
+			and hud.hit(event.position) == ""
+			and on_sheet(event.position)
+		):
+			_start_pan(true, event.position)
 			return
 		if not event.pressed:
 			if _drag != -1:
@@ -556,6 +653,19 @@ func _input(event: InputEvent) -> void:
 				_on_paper(desk.paper_at(event.position), event.shift_pressed)
 
 
+func _start_pan(shift: bool, at: Vector2) -> void:
+	_right_down = false
+	_panning = true
+	_shift_pan = shift
+	_pan_origin = desk.paper_at(at)
+	Input.set_default_cursor_shape(Input.CURSOR_DRAG)
+
+
+func _zoom(local: Vector2, factor: float) -> void:
+	if chart.zoom_at(local, factor):
+		_refresh()
+
+
 func _release_look() -> void:
 	if not _right_down:
 		return
@@ -577,7 +687,12 @@ func _notification(what: int) -> void:
 	):
 		_put_back_card()
 	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT]:
+		_panning = false
+		_right_down = false
 		loupe.dragging = false
+		Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+		if modal == "canal":
+			river_run.cancel_chip()
 		if modal == "trial":
 			trial.cancel_drag()
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
@@ -636,6 +751,7 @@ func _on_paper(local: Vector2, _insert := false) -> void:
 	if v.phase in ["lost", "banked"] and tool < 2:
 		tool = 2
 	if tool in [0, 7, 8, 9, 10, 11]:
+		var boat_size := clampf(chart.magnification, .48, 1.)
 		# Pick up the counter by its base, even when another tool is selected.
 		if tool != 7:
 			for i in range(chart.pins.size() - 1, -1, -1):
@@ -655,7 +771,9 @@ func _on_paper(local: Vector2, _insert := false) -> void:
 			v.phase == "sailing"
 			and tool in [0, 7]
 			and chart.contains(chart.marker)
-			and desk.piece_hit(desk.screen_for(local), chart.pixel(chart.marker), 68., 25.)
+			and desk.piece_hit(
+				desk.screen_for(local), chart.pixel(chart.marker), 68. * boat_size, 25. * boat_size
+			)
 		):
 			_drag = -2
 			_drag_to = chart.marker
@@ -711,6 +829,10 @@ func _move_piece(p: Vector2) -> void:
 		}
 	)
 	chart.marker = p
+	if not chart.zoomed:
+		var inset := chart.AREA.grow(-minf(chart.range_limit * chart.pixels_per_mile(), 180.))
+		if not inset.has_point(chart.pixel(p)) or chart.page != Atlas.page(p):
+			chart.focus_on(p)
 	nav.estimated = p
 	chart.route.clear()
 	story.pending = false
@@ -779,8 +901,7 @@ func _plan(points: Array) -> void:
 		room -= len
 		last = p
 	if not chart.route.is_empty() and not chart.contains(chart.route[-1]):
-		chart.zoomed = false
-		chart.page = Atlas.page(chart.route[-1])
+		chart.focus_on(chart.route[-1])
 	_plan_message()
 	sound.play("click")
 
@@ -943,6 +1064,24 @@ func _talk(who: int) -> void:
 	modal = "talk"
 
 
+func take_ship(silver: int) -> void:
+	chart.focus_on(Vector2.ZERO, 1.)
+	chart.route.clear()
+	chart.marker = Chart.RIVER[-1]
+	chart.last_target = Vector2.INF
+	story.river = 4
+	story.ship = 1
+	tool = 0
+	_undo.clear()
+	save.import_legacy(v, chart)
+	v.coins += silver
+	message = "归燕号到手了。" + ("余款换了 %d 枚银币。" % silver if silver else "先选船员，再画航线。")
+	story.note(message)
+	desk.scenery.cabin.set_stage(1)
+	desk.face(Vector2.RIGHT)
+	desk.set_focus(false, false)
+
+
 func _conclude() -> void:
 	modal = ""
 	if story.inland():
@@ -953,22 +1092,7 @@ func _conclude() -> void:
 			message = lesson_help()
 			set_view(true)
 		else:
-			# Only the scale changes. The river lesson's marks stay on the same paper.
-			chart.zoomed = false
-			chart.route.clear()
-			chart.marker = Chart.RIVER[-1]
-			chart.last_target = Vector2.INF
-			story.river = 4
-			story.ship = 1
-			tool = 0
-			message = WELCOME
-			if save.import_legacy(v, chart):
-				message = "已带回旧版手稿和积蓄。请从白帆港起航。"
-			desk.scenery.cabin.set_stage(1)
-			desk.face(Vector2.RIGHT)
-			set_view(false)
-			_resting_view()
-			sound.play("dock")
+			river_run.open(self)
 		return
 	if speaker == 2 and story.shipyard(v):
 		desk.scenery.cabin.set_stage(2)
@@ -980,8 +1104,7 @@ func _conclude() -> void:
 	elif speaker == 3 and story.can_claim():
 		story.licensed = true
 		chart.official = true
-		chart.zoomed = false
-		chart.page = Vector2i.ZERO
+		chart.whole_page(Vector2i.ZERO)
 		message = "第二章 · 边海来信。可在图册切换正本与手稿。"
 		story.note(message)
 		sound.play("dock")
@@ -990,6 +1113,32 @@ func _conclude() -> void:
 
 
 func act(id: String) -> void:
+	if modal == "canal":
+		river_run.action(id)
+		return
+	if modal == "shore":
+		shore.action(id)
+		return
+	if id == "canal" and modal in ["", "help"]:
+		if story.river < 3:
+			if not travelling and not previewing:
+				_talk(0)
+				_refresh(false)
+		else:
+			river_run.open(self)
+		return
+	if (
+		id == "shore"
+		and modal == ""
+		and not story.inland()
+		and v.phase == "sailing"
+		and not (travelling or previewing or hidden_ui)
+		and chart.draft.is_empty()
+		and _drag == -1
+		and hand.held < 0
+	):
+		shore.open(self)
+		return
 	if modal == "trial":
 		trial.action(id)
 		return
@@ -1123,6 +1272,9 @@ func act(id: String) -> void:
 			if modal == "talk":
 				_conclude()
 		"river":
+			if story.river == 3 and not story.canal.is_empty():
+				river_run.open(self)
+				return
 			if not story.inland():
 				return
 			if not story.briefed or story.river == 3:
@@ -1158,16 +1310,21 @@ func act(id: String) -> void:
 			chart.zoomed = not chart.zoomed
 			modal = ""
 			set_view(true)
+		"closer", "farther", "wide":
+			if not story.inland() and _drag == -1 and chart.draft.is_empty():
+				if id == "wide":
+					chart.whole_page(chart.page)
+				else:
+					_zoom(Chart.ORIGIN, 1.25 if id == "closer" else .8)
 		"official":
 			if story.licensed:
 				chart.zoomed = false
 				chart.official = not chart.official
-				chart.page = Vector2i.ZERO
+				chart.whole_page(Vector2i.ZERO)
 				modal = ""
 				set_view(true)
 		"find":
-			chart.zoomed = false
-			chart.page = Atlas.page(chart.marker)
+			chart.focus_on(chart.marker, clampf(chart.magnification, 1., 1.5))
 			modal = ""
 			set_view(true)
 		"mark_continue":
@@ -1229,6 +1386,7 @@ func act(id: String) -> void:
 			):
 				return
 			nav.begin(chart.route, randi())
+			story.supplied.clear()
 			v.draw_clue = nav.hint
 			chart.route = nav.route
 			tool = 0
@@ -1267,7 +1425,7 @@ func act(id: String) -> void:
 			nav.begin([], 0)
 			chart.route.clear()
 			chart.marker = Vector2.ZERO
-			chart.page = Vector2i.ZERO
+			chart.focus_on(Vector2.ZERO, 1.)
 			chart.last_target = Vector2.INF
 			chart.zoomed = false
 			chart.official = false
@@ -1283,8 +1441,7 @@ func act(id: String) -> void:
 			if id.begins_with("page"):
 				var n := int(id[-1])
 				if n in range(9):
-					chart.zoomed = false
-					chart.page = Vector2i(n % 3 - 1, n / 3 - 1)
+					chart.whole_page(Vector2i(n % 3 - 1, n / 3 - 1))
 					modal = ""
 					set_view(true)
 			elif id.begins_with("npc"):
@@ -1486,6 +1643,8 @@ func _depart(fast: bool) -> void:
 	if not v.cards[2].used and hand.visible:
 		flight.discard(v.cards[2])
 	v.advance(encounter)
+	if story.restock(nav.port, v):
+		nav.hint = nav.hint.trim_suffix("，可以卸货。") + " · 已补满粮。"
 	if v.phase == "sailing":
 		v.draw_clue = nav.hint
 	action_result = ""
@@ -1493,6 +1652,8 @@ func _depart(fast: bool) -> void:
 	# Neither true coordinates nor the travelled wake are passed to the chart.
 	chart.passage = draft_course
 	chart.last_target = planned
+	if not chart.contains(planned) or Atlas.page(planned) != chart.page:
+		chart.focus_on(planned)
 	for i in nav.legs.size():
 		var frame: Dictionary = nav.legs[i].duplicate()
 		var key: String = encounter.type if i == nav.legs.size() - 1 else "calm"
@@ -1549,6 +1710,9 @@ func _animate(river: bool, fast: bool, duration: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if modal == "canal":
+		river_run.tick(minf(delta, .125))
+		return
 	if modal == "trial":
 		trial.tick(minf(delta, .125))
 		return

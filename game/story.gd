@@ -1,18 +1,24 @@
 extends RefCounted
 ## Persistent chapter progress. The ship and chart survive even a failed voyage.
 const Atlas = preload("res://game/atlas.gd")
+const Canal = preload("res://game/canal.gd")
+const Archipelago = preload("res://game/archipelago.gd")
 const STOPS := ["芦灯渔村", "柳堤", "旧水闸", "白帆港"]
 const HULLS := ["芦叶舟", "归燕号", "观潮号"]
 const MILES := [0., 2.5, 3.25]
 const PEOPLE := ["纪伯", "阿澜", "鲁克", "弥拉"]
 const JOBS := ["芦灯村 · 老渔夫", "白帆港 · 领航员", "远航船坞 · 造船师", "星图馆 · 守图人"]
 const LESSONS := [
-	["第一课  ·  看图识路", "潮水替你推船，可不会替你认路。白帆海这张纸上，只有咱们河口一带画好了。放大瞧瞧，点圈里的柳堤，再解缆。", "我来掌舵"],
-	["第二课  ·  顺流落笔", "记得那座闸吗？每年开春，银鱼都在那儿等着。按住鼠标左键，从柳堤沿河画到旧水闸。", "试着画航线"],
-	["第三课  ·  留下记号", "岸上拴了条红布，提醒来往的船别撞上暗桩。你也在图上用墨笔留一笔，再点白帆港。", "拿起墨笔"],
-	["交船  ·  白帆港", "纪伯让我把归燕号交给你。还用这张图，往外的空白得靠你自己填。航后红叉只记目标，等你看过水色和岸影，再亲手摆船。", "接过归燕号"]
+	["鱼筐上船", "柳堤收活鱼，去迟了就只肯出咸鱼钱。瞧见圈里的柳堤了吗？点它。", "解缆"],
+	["走水路", "看见闸楼了？沿河画过去。抄近道得扛着船走。", "画到旧水闸"],
+	["水下有桩", "红布底下是根断桩。画个记号，过闸就到白帆港的内河行栈。", "记下暗桩"],
+	["归燕号待售", "海船？你这筐鱼只够买根桨。去行栈接单吧，跑完这趟长河，我陪你去船坞。", "接第一单"]
 ]
 
+var canal: Dictionary = {}
+var islands: Dictionary = {}
+var trading := false
+var supplied: Array[String] = []
 var river := 0
 var briefed := false
 var ship := 0
@@ -80,6 +86,17 @@ func shipyard(v) -> bool:
 	return true
 
 
+func restock(port: String, v) -> bool:
+	if v.phase != "sailing" or port in ["", "白帆港"] or supplied.has(port):
+		return false
+	supplied.append(port)
+	v.food = v.max_food
+	v.hull = mini(v.max_hull, v.hull + 1)
+	v._update_rates()
+	note(port + " · 补足口粮，修船一格。")
+	return true
+
+
 func unload(id: Vector2i, cargo: int) -> String:
 	if id == Vector2i.ZERO:
 		return ""
@@ -98,7 +115,7 @@ func objective() -> String:
 	if licensed:
 		return "第二章 · 带两份货物到任一角海港卸货"
 	if oceans.is_empty():
-		return "第一章 · 从白帆港向北或南寻找外海"
+		return "去外海 · 向北或南越过 16 里"
 	if can_claim():
 		return "与弥拉交谈，领取白帆海正本"
 	return (
@@ -112,30 +129,36 @@ func conversation(who: int, v) -> Array:
 		return LESSONS[river]
 	match who:
 		0:
-			return ["一盏不灭的灯", "你画过的水道，就算沉了船也没人拿得走。白帆港向西北约两海里，退潮时，沉钟礁的铜钟还在水下响。", "记下了"]
+			return ["一盏不灭的灯", "退潮时贴着船板听，能听见钟响。沉钟礁在白帆港西北两里多。", "记下了"]
 		1:
-			return ["风里有盐", "正东三海里是拾贝滩，再三里是灯塔港。东北有鲸骨岬，琥珀岛在东南。靠近后打出测绘牌，替弥拉抄下观测。南北各五里有外港。", "回到桌前"]
+			return ["风里有盐", "去北星海，朝北走过十六里。往南一样远就是暖潮海。靠岸记得测绘，弥拉收手稿。", "回到桌前"]
 		2:
 			if ship == 2:
-				return ["观潮号", "我给你添了两格船体、两份补给和四格货舱。每次最远三又四分之一海里。船再大也得让着潮水。", "多谢了"]
+				return ["观潮号", "观潮号多四格舱，能多带两份吃的。一趟最远三又四分之一里。", "多谢了"]
 			return [
-				"一根上好的龙骨",
-				"新船叫观潮号，能扛住外海的浪。给我三份船货，或四枚银币，今天就能换船。你画的图我会原样搬过去。",
-				"交货换船" if v.loot >= 3 else "付 4 银币换船"
+				"一根上好的龙骨", "观潮号，三份货。没货就四枚银币。旧船那张海图我替你收好了。", "交货换船" if v.loot >= 3 else "付 4 银币换船"
 			]
 		_:
-			if final_delivery:
-				return ["航约上的第九道印", "最后一座边港也升起了信旗。你的图上还有不少空白，海港的正本从不记录那些无名之地。", "继续探索"]
-			if licensed:
-				return ["第二章  ·  边海来信", "正本已经装入图册，随时可以对照手稿。四角海域的边港急需补给，带至少两份货物，去任一座边港卸货。", "接受航约"]
-			if can_claim():
-				return ["星图馆的火漆", "两片外海的航历、三处沿岸实测，还有引水员的港印。你有资格保管白帆海正本了。现在，轮到边港向你求援了。", "领取正本"]
-			return ["绘图人的凭据", "去过两片不同的外海，在外港卸过一次货，再用测绘牌观测白帆海的三处具名海岸。白帆港不算。我会把每次航行的凭据都收好。", "继续收集"]
+			return _curator()
+
+
+func _curator() -> Array:
+	if final_delivery:
+		return ["航约上的第九道印", "九海航约签了。你那张手稿还卖吗？我想看看正本上漏了什么。", "继续探索"]
+	if licensed:
+		return ["边海来信", "正本已经装入图册，随时可以对照手稿。四角海域的边港急需补给，带至少两份货物，去任一座边港卸货。", "接受航约"]
+	if can_claim():
+		return ["星图馆的火漆", "字都被海水泡花了……港印倒还清楚。拿好，白帆海正本。", "领取正本"]
+	return ["绘图人的凭据", "两片外海的航历，一张外港卸货单，另加三处白帆海的测绘记录。母港不算。", "继续收集"]
 
 
 func pack() -> Dictionary:
 	return {
 		"river": river,
+		"canal": canal,
+		"islands": islands,
+		"trading": trading,
+		"supplied": supplied,
 		"briefed": briefed,
 		"ship": ship,
 		"oceans": oceans,
@@ -150,7 +173,37 @@ func pack() -> Dictionary:
 	}
 
 
+static func _valid_travel(p: Dictionary) -> bool:
+	if (
+		not p.get("canal", {}) is Dictionary
+		or not p.get("islands", {}) is Dictionary
+		or not p.get("supplied", []) is Array
+		or not p.get("trading", false) is bool
+	):
+		return false
+	var visited := {}
+	for port in p.get("supplied", []):
+		if (
+			not port is String
+			or visited.has(port)
+			or port == "白帆港"
+			or Atlas.site(port).get("type") != "port"
+		):
+			return false
+		visited[port] = true
+	if not p.get("canal", {}).is_empty() and not Canal.valid(p.canal):
+		return false
+	if (
+		p.get("trading", false)
+		and (p.get("canal", {}).is_empty() or p.get("river", 0) not in [3, 4] or p.canal.paid)
+	):
+		return false
+	return Archipelago.valid(p.get("islands", {}))
+
+
 static func valid(p: Dictionary) -> bool:
+	if not _valid_travel(p):
+		return false
 	for key in ["briefed", "landfall", "licensed", "delivery", "pending", "crossing"]:
 		if not p.get(key) is bool:
 			return false
@@ -163,6 +216,10 @@ static func valid(p: Dictionary) -> bool:
 		return false
 	if (p.ship == 0) != (p.river < 4) or not p.get("sight") is String:
 		return false
+	return _valid_records(p)
+
+
+static func _valid_records(p: Dictionary) -> bool:
 	for key in ["oceans", "samples", "log"]:
 		if not p.get(key) is Array:
 			return false
@@ -179,6 +236,10 @@ static func valid(p: Dictionary) -> bool:
 func restore(p: Dictionary) -> void:
 	if p.is_empty() or not valid(p):
 		return
+	canal = p.get("canal", {})
+	islands = p.get("islands", {})
+	trading = p.get("trading", false)
+	supplied.assign(p.get("supplied", []))
 	river = p.river
 	ship = p.ship
 	briefed = p.briefed

@@ -34,11 +34,11 @@ func paper(id: Vector2i):
 	# Whitelist only permanent ink. Neither a purchased edition nor the pieces
 	# on top of it should be baked into a personal manuscript.
 	var leaf := Chart.new()
-	leaf.page = id
+	leaf.whole_page(id)
 	leaf.marker = Vector2.INF
 	leaf.planning = false
 	for mark in _chart.marks:
-		if leaf.contains(mark.pos):
+		if leaf.contains(mark.pos) and Atlas.page(mark.pos) == id:
 			leaf.marks.append(mark.duplicate())
 	var bounds := Rect2(Atlas.center(id) - Atlas.SIZE * .5, Atlas.SIZE)
 	for path in _chart.strokes:

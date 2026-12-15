@@ -125,8 +125,8 @@ func _clean_paper() -> void:
 
 func _cross_sheet_ink() -> void:
 	# Legacy strokes can cross a whole page with neither endpoint on it.
-	var line := PackedVector2Array([Vector2(-9, 1), Vector2(9, 1)])
-	var caption := {"pos": Vector2(14, 1), "name": "E"}
+	var line := PackedVector2Array([Vector2(-32, 1), Vector2(32, 1)])
+	var caption := {"pos": Vector2(58, 1), "name": "E"}
 	game.chart.strokes.append(line)
 	game.chart.marks.append(caption)
 	var center = game.folio.paper(Vector2i.ZERO)
@@ -274,7 +274,7 @@ func _at_sea() -> void:
 	await _key(KEY_M)
 	await _choose("page8")
 	game.desk.set_focus(true, false)
-	await _click(_paper(Vector2(15, 8)))
+	await _click(_paper(game.Atlas.center(Vector2i.ONE)))
 	_check(game.Atlas.page(game.nav._position) != Vector2i.ONE, "the vessel is elsewhere")
 	await _key(KEY_M)
 	await _choose("page4")

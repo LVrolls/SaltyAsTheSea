@@ -283,7 +283,7 @@ func _atlas() -> void:
 	var start_count: int = game.chart.marks.size()
 	for cut in 8:
 		var page := cut if cut < 4 else cut + 1
-		var point := Vector2(page % 3 - 1, floori(page / 3.) - 1) * Vector2(15, 8) + B
+		var point: Vector2 = game.Atlas.center(game.folio.sheet(page)) + B
 		await _key(KEY_M)
 		await _choose("page%d" % page)
 		await _box(true)
@@ -326,7 +326,10 @@ func _atlas() -> void:
 	await _choose("pilot_marks")
 	_check(not game.hud.hits.has("pilot_mark1"), "ignore stamps on other sheets")
 	await _choose("pilot_mark0")
-	_check(game.ruler.a.distance_to(Vector2(15, 8) + B) < .001, "start at a reloaded stamp")
+	_check(
+		game.ruler.a.distance_to(game.Atlas.center(Vector2i.ONE) + B) < .001,
+		"start at a reloaded stamp"
+	)
 	await _key(KEY_R)
 	await _key(KEY_M)
 	await _choose("page4")

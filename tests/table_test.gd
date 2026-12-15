@@ -159,9 +159,9 @@ func _check_cabin() -> void:
 	await _click(Vector2(1511, 429))
 	_check(game.desk.focused and game.tool == 2, "inkwell selects ink")
 	_mouse(MOUSE_BUTTON_WHEEL_DOWN, true, center)
-	_check(not game.desk.focused, "wheel sits back")
+	_check(game.desk.focused and is_equal_approx(game.chart.magnification, .8), "wheel zooms out")
 	_mouse(MOUSE_BUTTON_WHEEL_UP, true, center)
-	_check(game.desk.focused, "wheel leans in")
+	_check(game.desk.focused and is_equal_approx(game.chart.magnification, 1.), "wheel zooms in")
 	_key(KEY_ESCAPE)
 	game.desk.set_focus(false, false)
 	await process_frame
@@ -248,8 +248,9 @@ func _lessons() -> void:
 		_check(not game.travelling and game.chart.marker == goal, "river passage ends")
 	_check(game.story.river == 3 and game.story.inland(), "arrive before taking the new ship")
 	await _choose("river")
-	_check(game.speaker == 1 and game.modal == "talk", "navigator delivers the ship")
+	_check(game.speaker == 1 and game.modal == "talk", "navigator offers the inland contract")
 	await _choose("agree")
+	preload("res://tests/canal_fixture.gd").finish(game)
 	await _settle(false)
 	_check(
 		not game.story.inland() and game.story.ship == 1 and game.chart.tutorial < 0,
@@ -410,11 +411,11 @@ func _atlas() -> void:
 		game.chart.page == Vector2i.RIGHT and not game.desk.boat.visible,
 		"east sheet hides home marker"
 	)
-	_check(game.chart.point(game.Chart.ORIGIN) == Vector2(15, 0), "chart center in global miles")
+	_check(game.chart.point(game.Chart.ORIGIN) == Vector2(60, 0), "chart center in global miles")
 	await _choose("tool9")
 	await _click_paper(game.Chart.ORIGIN)
 	_check(
-		game.chart.pins.size() == 4 and game.chart.pins[-1].pos.distance_to(Vector2(15, 0)) < .01,
+		game.chart.pins.size() == 4 and game.chart.pins[-1].pos.distance_to(Vector2(60, 0)) < .01,
 		"pin on other sheet"
 	)
 	await _choose("tool6")
@@ -431,6 +432,7 @@ func _atlas() -> void:
 	await _choose("atlas")
 	await _choose("page4")
 	await _settle(true)
+	await _choose("find")
 	_key(KEY_J)
 	await _redraw()
 	_check(game.modal == "journal", "keyboard opens log")
@@ -584,7 +586,7 @@ func _first_segment() -> void:
 	await _click_paper(game.Chart.ORIGIN)
 	_check(
 		(
-			game.chart.marker.distance_to(Vector2(15, 8)) < .01
+			game.chart.marker.distance_to(Vector2(60, 32)) < .01
 			and game.story.oceans.is_empty()
 			and game.nav.region_id() == Vector2i.ZERO
 		),

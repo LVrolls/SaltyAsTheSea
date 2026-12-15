@@ -8,7 +8,8 @@ var _failures := 0
 
 func _initialize() -> void:
 	_atlas()
-	_outer_ports()
+	_all_ports()
+	_pilot_lanes()
 	_trade_lane()
 	_river_passage()
 	_boundaries()
@@ -27,6 +28,7 @@ func _check(result: bool, label: String) -> void:
 
 
 func _atlas() -> void:
+	_check(Atlas.SIZE == Vector2(60, 32) and Atlas.EXTENT == Vector2(90, 48), "chart scale")
 	var printed := {}
 	var names := {}
 	for y in range(-1, 2):
@@ -37,7 +39,7 @@ func _atlas() -> void:
 			var count := absi(x) + absi(y)
 			_check(Atlas.danger(id) == [0.0, 1.0, 1.5][count], "chart danger")
 			var sites := Atlas.public_sites(id)
-			_check(sites.size() >= 2, "at least two printed landmarks")
+			_check(sites.size() >= 9, "each sheet contains sailing references")
 			var has_port := false
 			for site in sites:
 				_check(Atlas.page(site.at) == id, "printed on the correct sheet")
@@ -45,43 +47,78 @@ func _atlas() -> void:
 				has_port = has_port or site.type == "port"
 			_check(has_port, "each page has a port")
 	_check(names.size() == 9, "nine distinct chart titles")
-	_check(Atlas.public_sites(Vector2i.ZERO).size() == 7, "original central coast on printed map")
+	for place in ["白帆港", "灯塔港", "拾贝滩", "沉钟礁", "琥珀岛", "鲸骨岬", "红树湾"]:
+		_check(printed.has(place) and Atlas.page(Atlas.site(place).at) == Vector2i.ZERO, place)
 	var all := {}
 	for site in Atlas.sites():
 		_check(Atlas.inside(site.at) and not all.has(site.name), "valid unique landmark")
+		_check(Atlas.site(site.name) == site, "landmark lookup " + site.name)
 		all[site.name] = true
 	_check(all.has("漏沙礁") and not printed.has("漏沙礁"), "hidden reefs omitted from maps")
-	_check(Atlas.page(Vector2(7.5, 4)) == Vector2i.ONE, "shared edge goes southeast")
-	_check(Atlas.inside(Atlas.EXTENT) and not Atlas.inside(Atlas.EXTENT + Vector2.RIGHT), "sea limits")
+	_check(Atlas.page(Atlas.SIZE * 0.5) == Vector2i.ONE, "shared edge goes southeast")
+	_check(Atlas.page(-Atlas.SIZE * 0.5) == Vector2i.ZERO, "western and northern edges included")
+	_check(
+		Atlas.inside(Atlas.EXTENT) and not Atlas.inside(Atlas.EXTENT + Vector2.RIGHT), "sea limits"
+	)
 	_check(not Atlas.inside(Vector2(NAN, 0)), "reject invalid point")
 	var inner := Nav._region(Vector2i.ZERO)
-	var outer := Nav._region(Vector2i(15, 0))
-	var corner := Nav._region(Vector2i(10, 9))
+	var outer := Nav._region(Nav._hex_at(Vector2(51, 9)))
+	var corner := Nav._region(Nav._hex_at(Vector2(51, 31)))
 	_check(inner.beast < outer.beast and outer.beast < corner.beast, "risk grows farther out")
 	_check(inner.flow.length() < outer.flow.length(), "stronger currents beyond the central page")
 
 
-func _outer_ports() -> void:
+func _all_ports() -> void:
+	var nav := Nav.new()
+	var count := 0
 	for site in Atlas.sites():
-		var id := Atlas.page(site.at)
-		if site.type != "port" or id == Vector2i.ZERO:
+		if site.type != "port":
 			continue
-		var nav := Nav.new()
 		nav.begin([], 4551)
-		for turn in 5:
-			if nav.estimated.distance_to(site.at) < 0.001:
+		if site.at == Vector2.ZERO:
+			nav.route.append(Vector2.RIGHT * 1.25)
+			nav.step()
+		_sail_to(nav, site)
+		count += 1
+	print("navigation: %d ports tested from home" % count)
+
+
+func _sail_to(nav: Nav, site: Dictionary) -> void:
+	# Only the test pilot knows the true position. Correct the paper marker
+	# before every leg without moving the ship or overriding the current.
+	var limit := 2 * ceili(nav._position.distance_to(site.at) / 2.5) + 2
+	for turn in limit:
+		var origin := nav._position
+		nav.estimated = origin
+		nav.route.append(origin.move_toward(site.at, 2.5))
+		var event := nav.step()
+		_check(nav.estimated == origin and nav.route.is_empty(), "no automatic marker correction")
+		_check(Atlas.inside(nav._position), "on chart en route to " + site.name)
+		if nav.port == site.name:
+			_check(event.type == "port" and event.name == site.name, "dock at " + site.name)
+			_check(nav.region_id() == Atlas.page(site.at), "correct port sheet " + site.name)
+			_check(nav.vista().site == site.name, "visible port " + site.name)
+			_check(nav.survey(true).contains(site.name), "coastal fix at " + site.name)
+			return
+		if nav._position.distance_to(site.at) >= origin.distance_to(site.at):
+			break
+	_check(false, "unreachable port " + site.name)
+
+
+func _pilot_lanes() -> void:
+	# The first harbour on each outer sheet should be reachable by dead
+	# reckoning alone. Use only the plotted leg to advance the marker here.
+	var nav := Nav.new()
+	for name in ["灰鸦港", "北星港", "镜灯港", "赤帆港", "晨潮港", "珊瑚港", "椰林港", "黑石港"]:
+		var target: Vector2 = Atlas.site(name).at
+		nav.begin([], 4551)
+		for turn in ceili(target.length() / 2.5):
+			nav.route.append(nav.estimated.move_toward(target, 2.5))
+			nav.step()
+			if nav.legs.is_empty():
 				break
-			nav.route.append(nav.estimated.move_toward(site.at, 2.5))
-			nav.step()
-			# This is a player action, never part of navigation.
 			nav.estimated = nav.legs[-1].estimated
-		if nav.port == "":
-			var clue := nav.survey(true)
-			_check(clue.contains(site.name), "coast sighted near " + site.name)
-			var correction := Vector2.RIGHT if clue.contains("在东") else Vector2.LEFT
-			nav.route.append(nav.estimated + correction)
-			nav.step()
-		_check(nav.port == site.name and nav.region_id() == id, "reachable port " + site.name)
+		_check(nav.port == name, "pilotage lane to " + name)
 
 
 func _trade_lane() -> void:
@@ -144,9 +181,7 @@ func _river_passage() -> void:
 	nav.route.append(Vector2(-7.5, 0.6))
 	nav.step()
 	_check(not nav.hint.contains("引水员"), "open water beyond village")
-	nav.estimated = nav.legs[-1].estimated
-	nav.route.append(Vector2(-8.5, 0))
-	_check(nav.step().type == "port" and nav.port == "赤帆港", "westward passage remains open")
+	_sail_to(nav, Atlas.site("赤帆港"))
 
 
 func _boundaries() -> void:
@@ -155,17 +190,50 @@ func _boundaries() -> void:
 	nav.step()
 	_check(nav.distance == 3.25 and nav.route.is_empty(), "hard travel cap")
 	_check(nav.legs[-1].estimated == Vector2(3.25, 0), "clip without jumping to target")
-	nav.begin([Vector2(2, 0)], 105)
-	nav._position = Vector2(22.45, 0.1)
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			var id := Vector2i(x, y)
+			for side in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+				var normal := Vector2(side)
+				var edge := Atlas.center(id) + normal * Atlas.SIZE * 0.5
+				if Atlas.inside(edge + normal):
+					_cross_sheet(nav, id, side, edge)
+				else:
+					_world_edge(nav, edge, normal)
+
+
+func _cross_sheet(nav: Nav, id: Vector2i, side: Vector2i, edge: Vector2) -> void:
+	var normal := Vector2(side)
+	nav.begin([normal * 1.25], 105)
+	nav._position = edge - normal * 0.5
+	nav._cell = Nav._hex_at(nav._position)
+	_check(nav.region_id() == id, "before sheet edge " + str(edge))
+	nav.step()
+	_check(nav.region_id() == id + side, "cross sheet edge " + str(edge))
+	_check(nav.estimated == Vector2.ZERO and nav.distance == 1.25, "no clipping between sheets")
+	_check(not nav.hint.contains("海界"), "no false sea boundary")
+
+
+func _world_edge(nav: Nav, edge: Vector2, normal: Vector2) -> void:
+	nav.begin([normal * 2.0], 105)
+	nav._position = edge - normal * 0.05
 	nav._cell = Nav._hex_at(nav._position)
 	nav.step()
 	_check(Atlas.inside(nav._position) and nav.hint.contains("海界"), "stop at physical boundary")
 	_check(nav.distance > 0 and nav.distance < 0.1, "no charge beyond the edge")
-	nav.begin([], 106)
-	nav.estimated = Vector2(0, -11)
-	nav.route.append(Vector2(0, -15))
+	var charged := nav.distance
+	nav.route.append(normal)
 	nav.step()
-	_check(nav.legs[-1].estimated == Vector2(0, -12), "stop at paper boundary")
+	_check(nav.distance == charged and nav.legs.is_empty(), "cannot sail through outer wall")
+	nav.route.append(-normal)
+	nav.step()
+	_check((nav._position - edge).dot(normal) < -0.5, "can sail back from outer wall")
+	nav.begin([], 106)
+	nav.estimated = edge - normal
+	nav.route.append(edge + normal * 2.0)
+	nav.step()
+	_check(nav.legs[-1].estimated == edge and nav.distance == 1.0, "stop at paper boundary")
+	_check(nav.region_id() == Vector2i.ZERO, "paper boundary cannot move ship to outer sheet")
 
 
 func _vistas() -> void:
@@ -221,7 +289,7 @@ func _legs() -> void:
 	_check(trace[-1].estimated == c and trace[-1].vista == nav.vista(), "last sample")
 	_check(trace[-1].distance == 1.75 and nav.estimated == Vector2.ZERO, "full polyline")
 	for i in range(1, trace.size()):
-		_check(trace[i].distance > trace[i-1].distance, "sample distance increases")
+		_check(trace[i].distance > trace[i - 1].distance, "sample distance increases")
 	nav.step()
 	_check(nav.distance == 1.75 and nav.legs.is_empty(), "empty route is a no-op")
 	_check(not trace.is_empty(), "old animation remains usable")
@@ -243,7 +311,9 @@ func _measurements() -> void:
 	for advanced in [false, true]:
 		var clue := nav.survey(advanced)
 		_check(clue.contains("偏北") and not clue.contains("白帆港"), "offshore latitude only")
-		_check(nav.estimated == Vector2(-2, 3) and nav._position == original, "observer never moves")
+		_check(
+			nav.estimated == Vector2(-2, 3) and nav._position == original, "observer never moves"
+		)
 		_check(nav.route == [Vector2(-2, 1)], "observation never changes course")
 	nav.begin([Vector2(2.5, 0)], 33)
 	nav.step()
@@ -264,4 +334,7 @@ func _hex_crossings() -> void:
 	expected.randf()
 	# The segment clips a very narrow wedge of (0,1) before entering (1,0).
 	nav._cross(Vector2(0.19, 0), {"type": "calm"})
-	_check(nav._cell == Vector2i(1, 0) and nav._rng.state == expected.state, "one roll per entered cell")
+	_check(
+		nav._cell == Vector2i(1, 0) and nav._rng.state == expected.state,
+		"one roll per entered cell"
+	)

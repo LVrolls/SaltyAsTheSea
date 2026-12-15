@@ -1,7 +1,6 @@
-extends Node2D
-## The home estuary is printed at two scales. Other sheets have no terrain.
+extends "res://game/chart_view.gd"
+## The compass and scale belong to the paper. The estuary follows the chart miles.
 const SERIF = preload("res://art/type/NotoSerifCJK-Bold.otf")
-const AREA := Rect2(98, 65, 900, 480)
 const INK := Color("402c20")
 const INDIGO := Color("1c4659")
 const VERMILION := Color("9a3927")
@@ -24,7 +23,7 @@ func _label(
 	draw_string(SERIF, pos, text, HORIZONTAL_ALIGNMENT_CENTER, width, size, tint)
 
 
-func _frame(title: String, edition: String, zero: Vector2, zoomed: bool) -> void:
+func _frame(title: String, edition: String, zero: Vector2, _inset: bool) -> void:
 	# The two colours of the neatline cross at the corners of the plate.
 	for inset in [13, 20]:
 		var ink := VERMILION if inset == 13 else INDIGO
@@ -42,32 +41,9 @@ func _frame(title: String, edition: String, zero: Vector2, zoomed: bool) -> void
 				var side := v.orthogonal() * 4
 				draw_colored_polygon([p, p + v * 5 + side, p + v * 15, p + v * 5 - side], VERMILION)
 			draw_circle(p, 3, GILT)
-	# Alternating half-mile ruling with quarter-mile graduations.
-	for axis in 2:
-		var along := Vector2.RIGHT if axis == 0 else Vector2.DOWN
-		var across := Vector2.DOWN if axis == 0 else Vector2.RIGHT
-		for signum: int in [-1, 1]:
-			var start := (
-				AREA.get_center()
-				+ across * signum * (AREA.size[1 - axis] / 2 + 3)
-				- along * AREA.size[axis] / 2
-			)
-			var end := start + along * AREA.size[axis]
-			var outer := across * signum * 4
-			draw_line(start, end, INDIGO, 1.4)
-			draw_line(start + outer, end + outer, FADED)
-			# Every sheet has a half-mile at either side of its centre line.
-			# Register all major ticks to the printed port, including the inset.
-			var offset := fposmod(zero[axis] - AREA.position[axis], 60.)
-			for i in range(-4, int(AREA.size[axis] / 15)):
-				var dist := offset + i * 15
-				if dist >= AREA.size[axis] or dist + 15 <= 0:
-					continue
-				var at := start + along * maxf(dist, 0.0)
-				var to := start + along * minf(dist + 15.0, AREA.size[axis])
-				if posmod(i, 4) < 2:
-					draw_line(at + outer * 0.5, to + outer * 0.5, INDIGO, 3.8)
-				draw_line(at, at + outer * (2.2 if i % 4 == 0 else 1.3), FADED, 1)
+	var miles := grid_miles()
+	var spacing := miles * pixels_per_mile()
+	_graduations(zero, spacing)
 	draw_rect(AREA, FADED, false, 1.0)
 	_label(Vector2(548, 49), " ".join(title.split("")), 29, INDIGO, 260)
 	for side in [-1, 1]:
@@ -81,33 +57,90 @@ func _frame(title: String, edition: String, zero: Vector2, zoomed: bool) -> void
 		draw_circle(base + u * 179, 2.6, FADED)
 	_label(Vector2(172, 46), "航 海 测 绘", 18, VERMILION, 148)
 	_label(Vector2(922, 46), edition, 18, VERMILION, 170)
-	var unit := 240. if zoomed else 60.
-	var first_tick := AREA.position.y + fposmod(zero.y - AREA.position.y, 60.)
+	# Label only major graduations. Leave space for the bar and legend.
 	for x in [58, 1038]:
-		var y := first_tick
-		while y <= AREA.end.y:
-			_coordinate(Vector2(x, y), (y - zero.y) / unit, "N", "S")
-			y += 60.
-	var center_tick := zero.x + roundf((AREA.get_center().x - zero.x) / 60.) * 60.
-	for i in range(-3, 4):
-		var x := center_tick + i * 60
-		_coordinate(Vector2(x, 568), (x - zero.x) / unit, "W", "E")
-	draw_line(Vector2(98, 572), Vector2(218, 572), INK)
+		var tick := ceili((AREA.position.y - zero.y) / spacing)
+		while zero.y + tick * spacing <= AREA.end.y:
+			_coordinate(Vector2(x, zero.y + tick * spacing), tick * miles, "N", "S")
+			tick += 1
+	var tick := ceili((340. - zero.x) / spacing)
+	while zero.x + tick * spacing <= 766.:
+		_coordinate(Vector2(zero.x + tick * spacing, 568), tick * miles, "W", "E")
+		tick += 1
+	var count := 2 if spacing < 78. else 1
+	var width := count * spacing
 	for i in 4:
-		draw_rect(Rect2(98 + i * 30, 564, 30, 8), INDIGO, i % 2 == 0)
-	_label(Vector2(261, 574), "半海里" if zoomed else "2 海里", 17, INK, 68)
-	_label(Vector2(905, 574), "每大格 0.25 海里" if zoomed else "每 大 格 一 海 里", 16, INK)
+		draw_rect(Rect2(98 + i * width / 4, 564, width / 4, 8), INDIGO, i % 2 == 0)
+	_label(Vector2(142 + width, 574), "%s 海里" % _number(count * miles), 17, INK, 80)
+	_label(Vector2(905, 574), "每大格 %s 海里" % _number(miles), 16, INK)
+
+
+func _graduations(zero: Vector2, spacing: float) -> void:
+	# Four divisions to a major tick, registered to the home port even when
+	# the window begins a fraction of a mile beyond the previous graduation.
+	var quarter := spacing * .25
+	for axis in 2:
+		var along := Vector2.RIGHT if axis == 0 else Vector2.DOWN
+		var across := Vector2.DOWN if axis == 0 else Vector2.RIGHT
+		var offset := fposmod(zero[axis] - AREA.position[axis], spacing)
+		var length := AREA.size[axis]
+		for signum: int in [-1, 1]:
+			var start := (
+				AREA.get_center()
+				+ across * signum * (AREA.size[1 - axis] / 2 + 3)
+				- along * length / 2
+			)
+			var end := start + along * length
+			var outer := across * signum * 4
+			draw_line(start, end, INDIGO, 1.4)
+			draw_line(start + outer, end + outer, FADED)
+			for i in range(-4, ceili(length / quarter)):
+				var dist := offset + i * quarter
+				if dist >= length or dist + quarter <= 0:
+					continue
+				var at := start + along * maxf(dist, 0.)
+				var to := start + along * minf(dist + quarter, length)
+				if posmod(i, 4) < 2:
+					draw_line(at + outer * .5, to + outer * .5, INDIGO, 3.8)
+				if dist >= 0.:
+					draw_line(at, at + outer * (2.2 if i % 4 == 0 else 1.3), FADED, 1.)
+
+
+func _number(miles: float) -> String:
+	return ("%.2f" % absf(miles)).trim_suffix("0").trim_suffix("0").trim_suffix(".")
+
+
+func _grid() -> void:
+	var spacing := grid_miles() * pixels_per_mile()
+	var zero := pixel(Vector2.ZERO)
+	var box := AREA.grow(-3.)
+	var x := box.position.x + fposmod(zero.x - box.position.x, spacing)
+	while x < box.end.x:
+		var y := box.position.y + fposmod(zero.y - box.position.y, spacing)
+		while y < box.end.y:
+			var p := Vector2(x, y)
+			draw_line(p - Vector2(2, 0), p + Vector2(2, 0), SHADE)
+			draw_line(p - Vector2(0, 2), p + Vector2(0, 2), SHADE)
+			y += spacing
+		x += spacing
 
 
 func _coordinate(at: Vector2, miles: float, negative: String, positive: String) -> void:
-	var value := ("%.2f" % absf(miles)).trim_suffix("0").trim_suffix("0").trim_suffix(".")
+	var value := _number(miles)
 	if miles != 0.:
 		value += negative if miles < 0. else positive
 	_label(at + Vector2(0, 5), value, 15, INDIGO, 55)
 
 
+func _rose_box() -> Rect2:
+	# A smaller rose leaves the northeast route legible on the wide sheet.
+	return Rect2(897, 70, 96, 96) if magnification < .65 else Rect2(841, 70, 150, 150)
+
+
 func _rhumbs() -> void:
-	for p in [Vector2(916, 145), Vector2(180, 465)]:
+	var rose := _rose_box()
+	var hub := rose.get_center()
+	for p in [hub, 2. * ORIGIN - hub]:
 		for i in 16:
 			var v := Vector2.from_angle(TAU * i / 16)
 			var end := 1500.0
@@ -117,12 +150,10 @@ func _rhumbs() -> void:
 					end = minf(end, (bound - p[axis]) / v[axis])
 			var tint := Color(INDIGO, .18) if i % 2 == 0 else Color(VERMILION, .21)
 			draw_line(p, p + v * end, tint, 1.1, true)
-	for x in 15:
-		for y in 7:
-			var p := Vector2(128 + 60 * x, 125 + 60 * y)
-			draw_line(p - Vector2(2, 0), p + Vector2(2, 0), SHADE)
-			draw_line(p - Vector2(0, 2), p + Vector2(0, 2), SHADE)
-	_rose(Vector2(916, 145))
+	draw_set_transform(hub, 0., rose.size / 150.)
+	_rose(Vector2.ZERO)
+	draw_set_transform(Vector2.ZERO)
+	_grid()
 
 
 func _rose(p: Vector2) -> void:
@@ -159,9 +190,12 @@ func _rose(p: Vector2) -> void:
 		)
 
 
-func _public_site(p: Vector2, title: String, kind: String) -> void:
+func _public_site(at: Vector2, title: String, kind: String, factor: float) -> void:
+	var p := Vector2.ZERO
+	draw_set_transform(at, 0., Vector2.ONE * factor)
 	if kind == "port":
 		var tint := TEAL if title == "白帆港" else RUST
+		draw_circle(p, 34., Color(PAPER, .94 if title == "白帆港" else .65), true, -1., true)
 		for radius in [29, 34]:
 			draw_circle(p, radius, tint, false, 1.6, true)
 		if title == "白帆港":
@@ -180,11 +214,11 @@ func _public_site(p: Vector2, title: String, kind: String) -> void:
 				)
 		else:
 			_tower(p + Vector2(0, 18))
-		_label(p + Vector2(0, 59), title, 21, tint, 142, true)
 	else:
-		for i in 3:
-			draw_arc(p + Vector2(0, 2), 13 + i * 5, 0.17, 2.91, 24, TEAL, 1, true)
-		draw_set_transform(p)
+		for i in range(0, 3, 2 if factor < .6 else 1):
+			draw_arc(
+				p + Vector2(0, 2), 13 + i * 5, .17, 2.91, 24, TEAL, maxf(1., .9 / factor), true
+			)
 		match kind:
 			"ruin":
 				draw_line(Vector2(-21, 7), Vector2(21, 7), TEAL, 3)
@@ -196,7 +230,7 @@ func _public_site(p: Vector2, title: String, kind: String) -> void:
 				draw_line(Vector2(-20, -21), Vector2(0, -21), TEAL, 3)
 			"beast":
 				for side in [-1, 1]:
-					draw_set_transform(p, 0, Vector2(side, 1))
+					draw_set_transform(at, 0., Vector2(side, 1) * factor)
 					draw_colored_polygon(
 						[
 							Vector2(0, 6),
@@ -227,8 +261,7 @@ func _public_site(p: Vector2, title: String, kind: String) -> void:
 				)
 				draw_circle(Vector2(-14, -4), 1.7, PAPER)
 				draw_arc(Vector2(-16, -2), 8, -0.8, 0.85, 12, PAPER, 1.2, true)
-		draw_set_transform(Vector2.ZERO)
-		_label(p + Vector2(0, 50), title, 19, TEAL, 142, true)
+	draw_set_transform(Vector2.ZERO)
 
 
 func _tower(p: Vector2) -> void:
@@ -543,17 +576,20 @@ func _estuary() -> void:
 		for j in range(1, 5):
 			coast.append(start.lerp(end, j * 0.2) + side * rng.randf_range(-1.45, 1.45))
 		coast.append(end)
-	# The light sea contour is left open at either mouth.
-	draw_polyline(coast, Color("28606841"), 13.0, true)
-	draw_polyline(coast, Color("35837a80"), 8.0, true)
-	draw_polyline(coast, PAPER, 5.5, true)
+	# Godot scales antialias fringes with the canvas transform. At close range
+	# rely on the paper's supersampling and use a finer pen for contour lines.
+	var pen := 1. / sqrt(maxf(1., scale.x))
+	var smooth := scale.x < 1.5
+	draw_polyline(coast, Color("28606841"), 13. * pen, smooth)
+	draw_polyline(coast, Color("35837a80"), 8. * pen, smooth)
+	draw_polyline(coast, PAPER, 5.5 * pen, smooth)
 	draw_colored_polygon(coast.slice(0, -1), Color("d2c587"))
-	draw_polyline(coast, Color("788043a6"), 4, true)
-	draw_polyline(coast, INK, 1.5, true)
+	draw_polyline(coast, Color("788043a6"), 4. * pen, smooth)
+	draw_polyline(coast, INK, 1.5 * pen, smooth)
 	for i in range(2, coast.size() - 2, 2):
 		var p := coast[i]
 		var inside := (coast[i + 1] - coast[i - 1]).orthogonal().normalized()
-		draw_line(p, p - inside * rng.randf_range(2, 5), SHADE, 0.9, true)
+		draw_line(p, p - inside * rng.randf_range(2, 5), SHADE, .9 * pen, smooth)
 	var knots := [
 		Vector2(356, 336.25),
 		Vector2(384.5, 341),
@@ -579,35 +615,71 @@ func _estuary() -> void:
 		[north[0], south[0], Vector2(345, 341), Vector2(345, 333)],
 		[wash, wash, Color(wash, 0), Color(wash, 0)]
 	)
+	draw_polygon(
+		[north[-1], south[-1], Vector2(561, 324), Vector2(561, 286)],
+		[wash, wash, Color(wash, 0), Color(wash, 0)]
+	)
 	south.reverse()
 	river.append_array(south)
 	draw_colored_polygon(river, wash)
 	for bank in [north, south]:
-		draw_polyline(bank, Color("ddd89c"), 3.1, true)
-		draw_polyline(bank, TEAL, 1.15, true)
+		draw_polyline(bank, Color("ddd89c"), 3.1 * pen, smooth)
+		draw_polyline(bank, TEAL, 1.15 * pen, smooth)
 	for i in range(4, 95, 4):
 		var p := north[i].lerp(south[-i - 1], rng.randf_range(.25, .75))
 		var v := north[i - 1].direction_to(north[i + 1]) * 2
-		draw_line(p - v, p + v, PAPER, 1.0, true)
-	_island_engraving(rng)
+		draw_line(p - v, p + v, PAPER, pen, smooth)
+	_island_engraving(rng, pen, smooth)
 	for i in range(1, 4):
-		draw_circle(knots[i], 3.8, TEAL, true, -1, true)
-		draw_circle(knots[i], 2.1, PAPER, true, -1, true)
-	var port: Vector2 = knots[-1]
+		draw_circle(knots[i], 3.8 * pen, TEAL, true, -1, smooth)
+		draw_circle(knots[i], 2.1 * pen, PAPER, true, -1, smooth)
+	draw_set_transform(knots[-1], 0., Vector2.ONE * pen)
+	var port := Vector2.ZERO
 	draw_circle(port, 12, PAPER, true, -1, true)
 	draw_circle(port, 12, TEAL, false, 1.7, true)
 	draw_arc(port, 7, .14, PI - .14, 16, TEAL, 2, true)
 	draw_line(port + Vector2(0, -5), port + Vector2(0, 7), TEAL, 2, true)
 	draw_line(port + Vector2(-5, -2), port + Vector2(5, -2), TEAL, 2, true)
 	draw_circle(port - Vector2(0, 7), 2.2, TEAL, false, 1.5, true)
-	draw_line(Vector2(369, 351), Vector2(325, 372), FADED, 1.25, true)
-	_label(Vector2(302, 390), "芦灯渔村", 18, INK, 82, true)
-	_label(Vector2(435, 327), "柳堤", 15, INK, 42, true)
-	_label(Vector2(489, 296), "旧水闸", 15, INK, 54, true)
-	_label(Vector2(565, 367), "白帆港", 21, TEAL, 92, true)
+	draw_set_transform(Vector2.ZERO)
 
 
-func _island_engraving(rng: RandomNumberGenerator) -> void:
+func _shore_labels() -> void:
+	# Follow the island at full legibility. At atlas scale, give the home
+	# harbour the same treatment as the other small port symbols.
+	var origin := pixel(Vector2.ZERO)
+	if magnification < .8:
+		return
+	var labels := [
+		[Vector2(302, 390), "芦灯渔村", 18],
+		[Vector2(435, 327), "柳堤", 15],
+		[Vector2(489, 296), "旧水闸", 15],
+		[Vector2(565, 367), "白帆港", 21]
+	]
+	for item in labels:
+		var p: Vector2 = origin + (item[0] - ORIGIN) * magnification
+		var size := int(item[2]) + roundi(clampf((magnification - 1.) * 1.7, 0., 5.))
+		var width: float = item[1].length() * size + 6
+		if item[1] == "芦灯渔村" and magnification > 1.25:
+			var village := origin + (Vector2(369, 351) - ORIGIN) * magnification
+			p = village + Vector2(-67, 39)
+			if AREA.has_point(village):
+				p.x = maxf(p.x, AREA.position.x + width * .5 + 2.)
+		if item[1] == "白帆港" and AREA.has_point(origin):
+			p.x = clampf(origin.x + 17., AREA.position.x + width * .5, AREA.end.x - width * .5)
+			p.y = minf(origin.y + 36. * magnification + 26., AREA.end.y - 9.)
+			if p.y - origin.y < 15. * magnification + 24.:
+				p.y = origin.y - 15. * magnification - 8.
+		var box := Rect2(p - Vector2(width * .5, size + 4), Vector2(width, size + 10))
+		if AREA.encloses(box):
+			if item[1] == "芦灯渔村":
+				var a := origin + (Vector2(369, 351) - ORIGIN) * magnification
+				if AREA.has_point(a):
+					draw_line(a, p + Vector2(23, -18), FADED, 1.25, true)
+			_label(p, item[1], size, TEAL if item[1] == "白帆港" else INK, width, true)
+
+
+func _island_engraving(rng: RandomNumberGenerator, pen: float, smooth: bool) -> void:
 	for p: Vector2 in [
 		Vector2(387, 289),
 		Vector2(405, 285),
@@ -628,11 +700,13 @@ func _island_engraving(rng: RandomNumberGenerator) -> void:
 				p + Vector2(15, 0)
 			],
 			INK,
-			1.1,
-			true
+			1.1 * pen,
+			smooth
 		)
 		for i in 4:
-			draw_line(peak + Vector2(-i, i * 1.8), p + Vector2(-3 - i * 2, 0), FADED, .8, true)
+			draw_line(
+				peak + Vector2(-i, i * 1.8), p + Vector2(-3 - i * 2, 0), FADED, .8 * pen, smooth
+			)
 	for p: Vector2 in [
 		Vector2(364, 321),
 		Vector2(421, 285),

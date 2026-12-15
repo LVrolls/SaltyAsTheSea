@@ -250,6 +250,11 @@ static func _valid(data: Dictionary, voyage, nav, chart) -> bool:
 	var story = p.get("story", {})
 	if not story is Dictionary or (not story.is_empty() and not Story.valid(story)):
 		return false
+	if p.has("view_center") or p.has("zoom"):
+		if not _point(p.get("view_center")) or not Atlas.inside(p.view_center):
+			return false
+		if not p.get("zoom") is float or p.zoom < chart.MIN_ZOOM or p.zoom > chart.MAX_ZOOM:
+			return false
 	var crew = p.get("crew", 0)
 	return (
 		not p.has("error")

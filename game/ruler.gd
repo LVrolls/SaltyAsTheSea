@@ -214,12 +214,17 @@ func _at(screen: Vector2) -> Vector2:
 	if not _sheet.contains(p):
 		return Vector2.INF
 	# Only snap to visible markings. Unprinted sites are never candidates.
-	var snapped: Vector2 = _sheet.snap_waypoint(p, false)
-	if _sheet.contains(_sheet.last_target) and _sheet.last_target.distance_to(p) <= .12:
+	# Match the apparent size of each symbol. Limit attraction on a full
+	# sheet so the ruler can still separate two neighbouring pencil marks.
+	var unit: float = _sheet.pixels_per_mile()
+	var pawn := .12 if _sheet.zoomed else clampf(7.2 / unit, .045, .24)
+	var note := .05 if _sheet.zoomed else clampf(9.6 / unit, .05, .32)
+	if _sheet.contains(_sheet.last_target) and _sheet.last_target.distance_to(p) <= pawn:
 		return _sheet.last_target
-	if _sheet.contains(_sheet.marker) and _sheet.marker.distance_to(p) <= .12:
+	if _sheet.contains(_sheet.marker) and _sheet.marker.distance_to(p) <= pawn:
 		return _sheet.marker
-	if _sheet.contains(snapped) and p.distance_to(snapped) <= (.05 if _sheet.zoomed else .16):
+	var snapped: Vector2 = _sheet.snap_waypoint(p, false)
+	if _sheet.contains(snapped) and p.distance_to(snapped) <= note:
 		return snapped
 	return p
 

@@ -348,6 +348,24 @@ static func _region(cell: Vector2i) -> Dictionary:
 	geography.seed = hash("sea/%d/%d" % [cell.x, cell.y])
 	var cell_center := Vector2(cell.x + cell.y * 0.5, cell.y * _H)
 	var danger := Atlas.danger(Atlas.page(cell_center))
+	# Pilotage lanes link the home ports to the first foreign harbours.
+	# A residual cross-current remains. Outside the lanes local eddies dominate.
+	var x := absf(cell_center.x)
+	var y := absf(cell_center.y)
+	if (
+		(x <= 32. and y <= 18.)
+		and (
+			(x >= 6. and y <= 1.6)
+			or (y >= 2.5 and x <= 1.6)
+			or (x >= 3.5 and absf(y - x * 17. / 31.) <= 1.6)
+		)
+	):
+		return {
+			"flow": Vector2.from_angle(geography.randf_range(0., TAU)) * .024,
+			"storm": .011 + .012 * danger,
+			"pirate": .013 + .012 * danger,
+			"beast": .005 + .01 * danger,
+		}
 	var lane := cell.y in [0, 1] and absi(cell.x) <= 7
 	var flow := Vector2(-0.015, geography.randf_range(0.045, 0.075))
 	if not lane:

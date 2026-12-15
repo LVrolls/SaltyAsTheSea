@@ -76,6 +76,7 @@ func _run() -> void:
 	g.story.river = 3
 	g.act("river")
 	g.act("agree")
+	preload("res://tests/canal_fixture.gd").finish(g)
 	g.desk.set_focus(false, false)
 	_check(g.desk.watch.label() == "08:00", "first watch")
 	g.act("page0")
