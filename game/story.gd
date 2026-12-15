@@ -3,6 +3,7 @@ extends RefCounted
 const Atlas = preload("res://game/atlas.gd")
 const STOPS := ["芦灯渔村", "柳堤", "旧水闸", "白帆港"]
 const HULLS := ["芦叶舟", "归燕号", "观潮号"]
+const MILES := [0., 2.5, 3.25]
 const PEOPLE := ["纪伯", "阿澜", "鲁克", "弥拉"]
 const JOBS := ["芦灯村 · 老渔夫", "白帆港 · 领航员", "远航船坞 · 造船师", "星图馆 · 守图人"]
 const LESSONS := [

@@ -191,7 +191,9 @@ func point(p: Vector2) -> void:
 			g.hand.set_hover(key)
 		queue_redraw()
 	var cursor := Input.CURSOR_ARROW
-	if hover != "" or _prop != "":
+	if g.modal == "ship" and g.yard.STAND.has_point(p):
+		cursor = Input.CURSOR_HSIZE
+	elif hover != "" or _prop != "":
 		cursor = Input.CURSOR_POINTING_HAND
 	elif on_deck and not hint and g.on_sheet(p):
 		cursor = Input.CURSOR_CROSS
@@ -357,6 +359,7 @@ func _river() -> void:
 		return
 	_header(Story.STOPS[chapter], "白帆海  ·  芦叶舟")
 	_tab("practice", Rect2(1415, 241, 192, 58), "试推筹码", Color("25605a"), 20)
+	_tab("fleet", Rect2(1415, 313, 192, 58), "看船模  G", Color("88391b"), 20)
 	_slip(Rect2(210, 848, 1180, 135))
 	_face(who, Rect2(232, 867, 96, 96))
 	_type(357, 903, Story.PEOPLE[who], 26, INK, 150, 0, true)
@@ -615,16 +618,11 @@ func _crews() -> void:
 		draw_texture_rect(ICON[icon], Rect2(x + 2, 838, 147, 71), false)
 		_type(x + 145, 855, CREW[i], 26, c, 165, 0, true)
 		_type(x + 144, 891, SKILL[i], 16, c, 199)
+		var spec: Dictionary = v.loadout(i, v.large_hull, g.bonus())
 		_type(
 			x + 144,
 			919,
-			(
-				"船体 %d  /  补给 %d"
-				% [
-					v.CREWS[i].hull + (2 if v.large_hull else 0),
-					v.CREWS[i].food + (2 if v.large_hull else 0)
-				]
-			),
+			"船体%d  补给%d  货舱%d" % [spec.hull, spec.food, spec.capacity],
 			15,
 			RED if selected else FOAM,
 			199
@@ -695,7 +693,7 @@ func _modal() -> void:
 		"exchange":
 			g.exchange.draw(self)
 		"ship":
-			_ship_manifest()
+			g.yard.draw_case(self)
 		"decks":
 			_decks()
 		"talk":
@@ -780,7 +778,7 @@ func _modal() -> void:
 			)
 			_button("people", Rect2(1009, 691, 235, 43), "联系同行者", true, "chosen")
 		"help":
-			_panel("航海手册", "滚轮或 Tab 切换视角   /   右键拖动抬头环顾   /   H 隐藏界面   /   F11 全屏")
+			_panel("航海手册", "滚轮或 Tab 切换视角   /   右键拖动抬头环顾   /   G 看船模   /   H 隐藏界面   /   F11 全屏")
 			_button("practice", Rect2(971, 194, 285, 49), "试推筹码  ·  不存档", true, "paper", 19)
 			_button("preview", Rect2(341, 766, 286, 56), "预览昼夜与海怪", true, "chosen", 20)
 			_button(
@@ -819,42 +817,6 @@ func _modal() -> void:
 				true,
 				"action"
 			)
-
-
-func _ship_manifest() -> void:
-	_panel(Story.HULLS[g.story.ship] + "  ·  船坞", "每枚红白筹码代表一格空舱。出海后按 E，推出筹码换物资。")
-	var hold: int = (
-		v.CREWS[g.crew].capacity + 2 * v.level + (4 if v.large_hull else 0)
-		if v.phase == "port"
-		else v.capacity
-	)
-	_box(Rect2(348, 340, 905, 211), PAPER, EDGE, 6, 3)
-	_type(
-		384,
-		390,
-		"改装 %d 级    /    货舱 %d 格    /    银币 %d 枚" % [v.level, hold, v.coins],
-		24,
-		INK,
-		805,
-		0,
-		true
-	)
-	_wrap(384, 436, "改装一级增加 2 个舱位和 1 支船桨，港口补给牌多补 1 份。更换观潮号还能再多装 4 份货，船体和补给各多 2 格。", 20, INK, 812)
-	_type(384, 524, "木箱装载货物     ·     蓝色十字预留物资     ·     红白筹码可交易", 19, RED, 802)
-	if v.phase == "port":
-		var full: bool = v.level >= v.MAX_LEVEL
-		_button(
-			"upgrade",
-			Rect2(360, 605, 408, 73),
-			"改装已满" if full else "交 %d 银币  ·  增加两格货舱" % v.upgrade_cost(),
-			not full and v.coins >= v.upgrade_cost(),
-			"action",
-			20
-		)
-		_button("ship_plan", Rect2(825, 605, 408, 73), "招募船员与规划", true, "paper", 20)
-	else:
-		_button("stores", Rect2(360, 605, 408, 73), "打开物资交易盘", true, "paper", 20)
-		_button("people", Rect2(825, 605, 408, 73), "联系同行者", true, "chosen", 20)
 
 
 func _decks() -> void:

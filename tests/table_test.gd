@@ -285,6 +285,22 @@ func _piece_box() -> void:
 	var old_route: Array = game.chart.route.duplicate()
 	var old_pos: Vector2 = game.chart.marker
 	var before := FileAccess.get_sha256(path)
+	_pointer(box, true)
+	var move := InputEventMouseMotion.new()
+	move.position = at
+	move.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(move, true)
+	_check(game.desk._guide.visible and game.chart.pins.is_empty(), "uncommitted landing guide")
+	var guide: Vector3 = game.desk._guide.position
+	var expected: Vector3 = game.desk._on_table(game.desk.paper_at(at))
+	guide.y = expected.y
+	_check(guide.distance_to(expected) < .5, "landing ring under pointer")
+	_key(KEY_ESCAPE)
+	_pointer(at, false)
+	await _redraw()
+	_check(
+		not game.desk._guide.visible and game.desk._held == -1, "no phantom token after cancelling"
+	)
 	await _carry(box, at, true)
 	await _carry(box, Vector2(81, 58))
 	_check(

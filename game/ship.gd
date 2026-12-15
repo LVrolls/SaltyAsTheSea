@@ -159,9 +159,25 @@ func _breakers() -> void:
 			_quad(p[3], q[3], q[4], p[4], SEA)
 			if i % 4 < 2:
 				_spar(p[1], q[1], .46, FOAM, 4)
-	for side in [-1., 1.]:
-		_spar(Vector3(10, 5, side * 9), Vector3(20, 8, side * 6), 2.25, SEA)
-		_spar(Vector3(11, 6, side * 9), Vector3(20, 9, side * 6), .73, FOAM)
+		# Taper the bow wave along the waterline.
+		var previous: Array[Vector3] = []
+		for i in 10:
+			var u := i / 9.
+			var crest := Vector3(
+				7 + 14 * u, 4.1 + 4.35 * sin(PI * u * .86), side * (11.7 - 8. * u * u)
+			)
+			var spray: Array[Vector3] = [
+				Vector3(6 + 13 * u, 3.45, side * (13. - 8.1 * u * u)),
+				crest + Vector3(-1, -1.5, side * 1.4),
+				crest,
+				crest + Vector3(.32, .17, -side * .9),
+				Vector3(7 + 11 * u, 3.4, side * (6. - 5. * u * u))
+			]
+			if i:
+				var tints := [SEA, LAGOON, FOAM, SEA]
+				for j in 4:
+					_quad(previous[j], spray[j], spray[j + 1], previous[j + 1], tints[j])
+			previous = spray
 
 
 func _crest(u: float, side: float) -> Array[Vector3]:
@@ -177,135 +193,219 @@ func _crest(u: float, side: float) -> Array[Vector3]:
 
 
 func _hull() -> void:
-	# Half-beams and sheer at each station, stern to stem.
-	var stations := [
-		Vector3(-25, 17, 6.6),
-		Vector3(-17, 16, 9.3),
-		Vector3(-14, 13.5, 9.8),
-		Vector3(1, 13, 10.4),
-		Vector3(13, 13.4, 8.8),
-		Vector3(21, 15, 5.5),
-		Vector3(27, 17.6, 0)
+	# A rising sheer and progressively fuller stern, from skiff to merchantman.
+	var stern: float = [5.6, 7.4, 8.2][_stage]
+	var beam := 8.7 + _stage * 1.1
+	var lift := 11.7 + _stage * 1.3
+	var stations: Array[Vector3] = [
+		Vector3(-25, lift + 2.4 + _stage, stern),
+		Vector3(-20, lift + 1.6 + _stage, stern + 1.4),
+		Vector3(-14, lift + .9, beam - .45),
+		Vector3(-6, lift + .2, beam),
+		Vector3(3, lift, beam),
+		Vector3(10, lift + .3, beam - .6),
+		Vector3(16, lift + 1., beam - 2.),
+		Vector3(22, lift + 2.4, beam * .43),
+		Vector3(27, lift + 4.7, 0)
 	]
-	var colors := [INK, TEAK, BRASS, INK, GOLD]
+	var stripe: Color = [VERMILION, CLOTH, ENAMEL][_stage]
+	var colors := [INK, TEAK, CREAM if _stage == 0 else TEAK, BRASS, stripe, GOLD, BRASS, TEAK]
 	var previous: Array[Vector3] = []
 	for station in stations:
-		var x: float = station.x
-		var y: float = station.y
-		var w: float = station.z
+		var x := station.x
+		var y := station.y
+		var w := station.z
+		var floor_y := y - (4.3 if _stage == 0 else .9)
 		var ribs: Array[Vector3] = []
-		for side in [1, -1]:
+		for side in [1., -1.]:
+			var z: float = w * side
 			ribs.append_array(
 				[
-					Vector3(x * 0.64, 3.6, w * side * 0.27),
-					Vector3(x * 0.9, y - 7, w * side * 0.74),
-					Vector3(x * 0.98, y - 4, w * side),
-					Vector3(x, y - 3, w * side * 1.02),
-					Vector3(x, y - 0.9, w * side),
-					Vector3(x, y, w * side)
+					Vector3(x * .62, 3.3, z * .32),
+					Vector3(x * .83, y - 7.6, z * .63),
+					Vector3(x * .91, y - 5.2, z * .87),
+					Vector3(x * .975, y - 3.6, z),
+					Vector3(x * .985, y - 3., z * 1.02),
+					Vector3(x, y - .7, z * 1.01),
+					Vector3(x, y, z * 1.04),
+					Vector3(x, y, z * .9),
+					Vector3(x * .98, floor_y, z * .86)
 				]
 			)
 		if previous.is_empty():
-			_quad(ribs[1], ribs[5], ribs[11], ribs[7], TEAK)
+			for j in 8:
+				_quad(ribs[j], ribs[j + 9], ribs[j + 10], ribs[j + 1], colors[j])
 		else:
-			for j in 5:
+			for j in 8:
 				_quad(previous[j], previous[j + 1], ribs[j + 1], ribs[j], colors[j])
-				_quad(previous[j + 6], ribs[j + 6], ribs[j + 7], previous[j + 7], colors[j])
-			_quad(previous[11], ribs[11], ribs[5], previous[5], Color("#914e2a"))
-			for side in [-1, 1]:
-				var i := 5 if side == 1 else 11
-				_spar(previous[i], ribs[i], 0.72, BRASS)
-			for fraction in [0.18, 0.33, 0.5, 0.67, 0.82]:
-				_spar(
-					previous[5].lerp(previous[11], fraction),
-					ribs[5].lerp(ribs[11], fraction),
-					0.16,
-					TEAK,
-					4
+				_quad(previous[j + 9], ribs[j + 9], ribs[j + 10], previous[j + 10], colors[j])
+			# Plank edges follow the curvature of the hull.
+			for plank in 7:
+				var p := plank / 7.
+				var q := (plank + 1) / 7.
+				var wood := Color("b76a37") if plank % 2 else Color("9e5128")
+				_quad(
+					previous[17].lerp(previous[8], p),
+					ribs[17].lerp(ribs[8], p),
+					ribs[17].lerp(ribs[8], q),
+					previous[17].lerp(previous[8], q),
+					wood
 				)
+			for i in [6, 15]:
+				_spar(previous[i], ribs[i], .51, GOLD)
 		previous = ribs
-	# Hatch and stern transom.
-	_quad(Vector3(-9, 14, -4), Vector3(-2, 14, -4), Vector3(-2, 14, 4), Vector3(-9, 14, 4), INK)
-	for x in [-9, -7, -5, -3]:
-		_spar(Vector3(x, 14.2, -4), Vector3(x, 14.2, 4), 0.43, TEAK)
-	_spar(Vector3(-22, 17, -7), Vector3(-22, 17, 7), 1.6, TEAK)
-	for side in [-1, 1]:
-		for offset in [-10, -3, 4, 11]:
-			_spar(Vector3(offset, 11.1, 8 * side), Vector3(offset, 11.1, 10.3 * side), 1.05, BRASS)
-		_spar(Vector3(-25, 17, 6 * side), Vector3(-17, 16, 8.7 * side), 0.8, GOLD)
-	_spar(Vector3(-25, 17, -6), Vector3(-25, 17, 6), 0.8, GOLD)
+	# Stem band.
+	for j in range(1, 6):
+		_spar(previous[j], previous[j + 1], .71, BRASS)
+	if _stage == 0:
+		for x in [-18., -9., 0., 12.]:
+			var width := 6.8 if x == -18. else 7.7
+			_block(Vector3(x, 10.9 + x * x * .005, 0), Vector3(3., 1., width * 2), Color("d88742"))
+	else:
+		_deckhouse()
+		var hatch := Vector3(-4 if _stage == 1 else 0, lift - .6, 0)
+		_block(hatch, Vector3(7, 1, 7), INK)
+		for x in [-2.4, -.8, .8, 2.4]:
+			_block(hatch + Vector3(x, .56, 0), Vector3(1.1, .48, 6.5), TEAK)
+		for z in [-3., 3.]:
+			_block(hatch + Vector3(0, .6, z), Vector3(7.3, .56, .51), BRASS)
+		for side in [-1., 1.]:
+			for x in [-6., 1., 8.]:
+				var hole := Vector3(x, lift - 1.8, (beam + (.21 if x < 8 else -.25)) * side)
+				var out := Vector3(0, 0, side)
+				_spar(hole - out, hole + out * .35, .94, GOLD, 8)
+				_spar(hole, hole + out * .42, .57, INK, 8)
+
+
+func _block(center: Vector3, size: Vector3, paint: Color) -> void:
+	var x := Vector3.RIGHT * size.x * .5
+	var y := Vector3.UP * size.y * .5
+	var z := Vector3.BACK * size.z * .5
+	for side in [-1., 1.]:
+		var a: Vector3 = center + x * side
+		var b: Vector3 = center + y * side
+		var c: Vector3 = center + z * side
+		_quad(a - y - z * side, a - y + z * side, a + y + z * side, a + y - z * side, paint)
+		_quad(b - z - x * side, b - z + x * side, b + z + x * side, b + z - x * side, paint)
+		_quad(c - x - y * side, c - x + y * side, c + x + y * side, c + x - y * side, paint)
+
+
+func _deckhouse() -> void:
+	var h := 21.1 if _stage == 1 else 25.4
+	var w := 6.4 if _stage == 1 else 7.3
+	var center := Vector3(-18, h - 5., 0)
+	_block(center, Vector3(11, 10, w * 2), Color("6d311e"))
+	var glass := Color("ffbc50")
+	for side in [-1., 1.]:
+		var z: float = w * side
+		_block(Vector3(-18, h - 3, z), Vector3(9.5, 4.1, .5), INK)
+		for x in [-21., -18., -15.]:
+			_block(Vector3(x, h - 3, z), Vector3(2.1, 2.75, .72), glass)
+		_block(Vector3(-18, h - 5.2, z), Vector3(11.5, .65, .89), GOLD)
+		if _stage == 2:
+			var foot := Vector3(-23, h, z)
+			_spar(foot, foot + Vector3.UP * 5, .72, BRASS)
+			_spar(foot + Vector3.UP * 3, foot + Vector3.UP * 5, 1.33, glass)
+			_spar(foot + Vector3.UP * 5, foot + Vector3.UP * 5.8, 1.52, BRASS)
+	for i in 5:
+		_block(Vector3(-23.5, h - 3, (i - 2) * 2.45), Vector3(.65, 2.85, 1.77), glass)
+	_block(Vector3(-23.5, h - 5.2, 0), Vector3(.92, .65, w * 2), GOLD)
+	_block(Vector3(-18, h, 0), Vector3(13, 1.1, w * 2 + 2), BRASS)
+	# The blue cabin roof has a shallow camber, capped in brass.
+	for i in 8:
+		var a := (i - 4.) / 4.
+		var b := (i - 3.) / 4.
+		var p := Vector3(-24.3, h + 1.95 - a * a * 1.48, (w + .74) * a)
+		var q := Vector3(-24.3, h + 1.95 - b * b * 1.48, (w + .74) * b)
+		var length := Vector3.RIGHT * 12.6
+		_quad(p, p + length, q + length, q, ENAMEL if i % 2 else Color("155260"))
+		for edge in [Vector3.ZERO, length]:
+			var cap: Vector3 = Vector3(-24.3, h + .43, 0) + edge
+			_triangle(cap, p + edge, q + edge, TEAK)
+			_spar(p + edge, q + edge, .24, BRASS, 4)
 
 
 func _rig() -> void:
-	var stem := Vector3(31, 21, 0)
-	_spar(Vector3(16, 13, 0), stem, 1.2, TEAK)
-	_spar(stem, stem + Vector3(2, 1, 0), 1.45, GILT)
+	var stem := Vector3(31, 21 + _stage, 0)
+	_spar(Vector3(15, 10 + _stage * 1.8, 0), stem, .92, TEAK)
+	_spar(stem, stem + Vector3(2, 1, 0), 1.15, GILT)
 	for side in [-1., 1.]:
-		_spar(Vector3(18, 14, side * 7), stem, .54, GOLD)
+		_spar(Vector3(16, 12.3 + _stage * 1.3, side * (6.7 + _stage)), stem, .33, BRASS)
 	match _stage:
 		0:
-			# Fishing lugger with oars, a single swept sail and a sunburst.
-			_mast(3, 54)
+			_mast(4, 54)
 			_sail(
-				Vector3(-20, 42, -14),
-				Vector3(5, 47, -14),
-				Vector3(17, 21, 13),
-				Vector3(-15, 19, 14),
+				Vector3(-16, 39, -4),
+				Vector3(6, 47, 1),
+				Vector3(16, 19, 13),
+				Vector3(-10, 18, 13),
 				VERMILION,
 				true
 			)
-			_spar(Vector3(3, 49, 0), stem, .45, INK)
+			_spar(Vector3(4, 48, 0), stem, .37, INK)
 			for side in [-1., 1.]:
-				var blade := Vector3(-18, 8, side * 16)
-				_spar(Vector3(5, 14, side * 4), blade, .76, TEAK)
-				_spar(blade, blade + Vector3(-6, -1, side * 2), 1.47, BRASS)
+				var blade := Vector3(-17, 8.4, side * 16)
+				_spar(Vector3(3, 14.7, side * 4), blade, .67, TEAK)
+				_spar(blade, blade + Vector3(-6, -1, side * 2), 1.35, BRASS)
 		1:
 			_mast(2, 68)
 			_sail(
-				Vector3(-23, 50, -15),
-				Vector3(3, 57, -15),
-				Vector3(6, 19, 15),
-				Vector3(-21, 20, 15),
+				Vector3(-22, 53, -5),
+				Vector3(3, 60, 1),
+				Vector3(6, 21, 15),
+				Vector3(-15, 24, 15),
 				CLOTH,
 				true
 			)
-			_sail(Vector3(4, 53, -11), Vector3(5, 53, -11), stem, Vector3(9, 20, 14), CREAM, false)
-			_spar(Vector3(2, 60, 0), stem, .46, INK)
+			_sail(Vector3(4, 56, .4), Vector3(5, 56, .4), stem, Vector3(9, 22, 13), CREAM, false)
+			_spar(Vector3(2, 60, 0), stem, .39, INK)
 		2:
-			_mast(-12, 73)
-			_mast(12, 59)
-			for x in [-12., 12.]:
-				var h := 64. if x < 0 else 50.
+			_mast(-11, 73)
+			_mast(11, 62)
+			for x in [-11., 11.]:
+				var h := 64. if x < 0 else 53.
 				var tint := VERMILION if x < 0 else CREAM
-				_square(x, h - 20., 21., 13., tint, true)
-				_square(x, h, h - 17., 10., CREAM if x < 0 else VERMILION, false)
-			_spar(Vector3(12, 51, 0), stem, .56, INK)
-			_spar(Vector3(-12, 65, 0), Vector3(12, 51, 0), .55, BRASS)
-			for side in [-1., 1.]:
-				_spar(Vector3(-24, 17, side * 6), Vector3(-24, 24, side * 6), 1.18, GOLD)
-				_spar(Vector3(-24, 22, side * 6), Vector3(-24, 25, side * 6), 1.7, GILT)
+				_square(x, h - 20., 21., 14., tint, true)
+				_square(x, h, h - 16., 10., CREAM if x < 0 else VERMILION, false)
+			_spar(Vector3(-11, 65, 0), Vector3(11, 51, 0), .4, BRASS)
 
 
 func _mast(x: float, h: float) -> void:
 	var head := Vector3(x, h, 0)
-	_spar(Vector3(x, 13, 0), head, 1.2, INK)
-	_spar(head - Vector3.UP * 2, head + Vector3.UP, 1.81, GILT)
+	_spar(Vector3(x, 8, 0), head, 1., INK)
+	_spar(head - Vector3.UP * 2, head + Vector3.UP, 1.55, GILT)
 	for side in [-1., 1.]:
-		_spar(Vector3(x - 9, 15, side * 8), head - Vector3.UP * 10, .41, INK)
+		var foot := Vector3(x - 8, 11.3 + _stage * 1.3, side * (8.3 + _stage))
+		var stay := head - Vector3.UP * 10
+		if _stage == 2 and x < 0.:
+			foot = Vector3(-21, 26, side * 7)
+		_spar(foot, stay, .31, INK)
+		_spar(foot, foot.lerp(stay, .065), .65, BRASS)
+		if _stage == 2 and x > 0.:
+			var shroud := foot + Vector3.RIGHT * 5.
+			_spar(shroud, stay, .29, INK)
+			for i in range(1, 8):
+				var t := .074 * i
+				_spar(foot.lerp(stay, t), shroud.lerp(stay, t), .16, TEAK, 4)
 	var a := head - Vector3.UP
-	var b := a + Vector3(-8, 1, -3)
-	var c := b + Vector3(-9, -2, 4)
-	_quad(a, b, b + Vector3(0, -6, 3), a + Vector3(0, -6, 3), VERMILION)
-	_triangle(b, c, b + Vector3(0, -6, 3), RED)
-	_spar(a, b, .5, GILT)
+	var b := a + Vector3(-7, 1, -2)
+	var c := b + Vector3(-7, -.65, 3)
+	var hem := Vector3(0, -6, .6)
+	_quad(a, b, b + hem, a + hem, VERMILION)
+	var notch := b.lerp(c, .48) + hem * .5
+	_triangle(b, c, notch, RED)
+	_triangle(b, notch, b + hem, RED)
+	_triangle(b + hem, notch, c + hem, RED)
+	_spar(a, b, .41, GILT)
 
 
 func _square(x: float, top: float, bottom: float, width: float, tint: Color, emblem: bool) -> void:
+	var reach := 14. if emblem else 10.
 	_sail(
-		Vector3(x - 7, top, -width * .85),
-		Vector3(x - 10, top, width * .85),
-		Vector3(x + 6, bottom, width),
-		Vector3(x + 10, bottom, -width),
+		Vector3(x + 5, top, -width * .85),
+		Vector3(x - 3, top, width * .85),
+		Vector3(x + reach - 4, bottom, width),
+		Vector3(x + reach + 4, bottom, -width),
 		tint,
 		emblem
 	)
@@ -313,10 +413,11 @@ func _square(x: float, top: float, bottom: float, width: float, tint: Color, emb
 
 func _sail(a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color, emblem: bool) -> void:
 	var corners: Array[Vector3] = [a, b, c, d]
-	_spar(a, b, .84, INK)
-	if _stage < 2:
-		_spar(b, Vector3(3, b.y, 0), .73, TEAK)
-	_spar(d, c, .82, BRASS)
+	_spar(a, b, .75, INK)
+	_spar(d, c, .55, BRASS)
+	var end := (b - a).normalized() * 1.2
+	_spar(a, a - end, .84, GOLD)
+	_spar(b, b + end, .84, GOLD)
 	for i in 10:
 		var u := i * .1
 		for j in 8:
@@ -329,30 +430,31 @@ func _sail(a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color, emblem: 
 			if i == 0 or i == 9:
 				paint = paint.darkened(.23)
 			_quad(p, q, r, s, paint)
-			if j == 0:
-				_spar(p, q, .51, BRASS)
 			if j == 7:
 				_spar(p, q, .68, GILT)
+			if i == 0:
+				_spar(p, s, .32, BRASS, 4)
 			if i == 9:
-				_spar(q, r, .44, BRASS)
+				_spar(q, r, .36, BRASS, 4)
 	if emblem:
 		var center := _cloth(corners, .5, .46)
 		var normal := (b - a).cross(d - a).normalized()
-		var paint := RED if tint == CREAM else CREAM
+		var paint := RED if tint == CREAM else GILT
 		for side in [-1., 1.]:
 			for i in 16:
 				var p := _star(corners, i)
 				var q := _star(corners, i + 1)
 				var lift: Vector3 = normal * side
-				_triangle(center + lift * 1.75, p + lift * .82, q + lift * .82, paint)
+				_triangle(center + lift * 1.55, p + lift * .7, q + lift * .7, paint)
 
 
 func _star(corners: Array[Vector3], i: int) -> Vector3:
-	var r := .099 if i % 2 else (.22 if i % 4 else .366)
+	var r := .131 if i % 2 else (.265 if i % 4 else .376)
 	return _cloth(corners, .5 + r * cos(i * PI / 8), .46 + r * sin(i * PI / 8))
 
 
 func _cloth(corners: Array[Vector3], u: float, v: float) -> Vector3:
 	var p := corners[0].lerp(corners[1], u).lerp(corners[3].lerp(corners[2], u), v)
-	p += Vector3(1, .55, .29) * sin(v * PI) * (2.1 + sin(u * PI) * 2.8)
+	var wind := Vector3(1, .45, .29) if _stage == 2 else Vector3(.23, .35, 1.)
+	p += wind * sin(v * PI) * (2.1 + sin(u * PI) * 2.8)
 	return p

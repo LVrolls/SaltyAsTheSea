@@ -65,7 +65,7 @@ func setup(camera: Camera3D) -> void:
 	_finish.shader = shader
 	_lit = _finish.duplicate() as ShaderMaterial
 	_lit.set_shader_parameter("highlight", .18)
-	_anchor()
+	anchor_to_lens()
 	_start()
 	var bounds := Rect2(264, 9, 1020, 136)
 	_board(Rect2(bounds.position + Vector2(3, 8), bounds.size), -.8, -.65, Color("241411"), 15.)
@@ -109,16 +109,11 @@ func _part(title: String) -> MeshInstance3D:
 	return model
 
 
-func _anchor() -> void:
+func anchor_to_lens() -> void:
 	var d := 85.
 	var u := d * tan(deg_to_rad(_camera.fov) * .5) / 500.
 	position = Vector3(0, 0, -d)
 	scale = Vector3(u, u, u * SCALE_DEPTH)
-
-
-func _process(_dt: float) -> void:
-	if visible and _camera:
-		_anchor()
 
 
 func slot_rect(id: String) -> Rect2:

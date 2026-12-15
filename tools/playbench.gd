@@ -2,7 +2,7 @@ extends SceneTree
 ## Run e.g. godot --quiet --fixed-fps 5 --resolution 1280x800 --windowed
 ## --script tools/playbench.gd -- --start hand --out /tmp/run --delay 0 key:E
 ## Arguments after Godot's "--" use PNG pixels. The initial shot is 000.png.
-## --start village|hand|practice --out /tmp/run [--shots 0,1,3] [--delay 450]
+## --start village|hand|practice|yard --out /tmp/run [--shots 0,1,3] [--delay 450]
 ## click:100,200 hover:200,300 drag:100,200,300,400 key:Escape wait:500
 ## down:x,y hover:x,y up:x,y allow intermediate drag shots. Prefix mouse
 ## actions with "r" for the right button. Wait and delay values are in ms.
@@ -61,7 +61,7 @@ func _arguments() -> bool:
 		if not n.is_valid_int() or n.to_int() < 0 or n.to_int() > actions.size():
 			return false
 		shots[j] = str(n.to_int())
-	return start in ["village", "hand", "practice"] and not output.is_empty()
+	return start in ["village", "hand", "practice", "yard"] and not output.is_empty()
 
 
 func _run() -> void:
@@ -71,7 +71,7 @@ func _run() -> void:
 		return
 	if not _arguments():
 		printerr(
-			"Usage: --start village|hand|practice --out DIR [--shots 0,2] [--delay MS] ACTION ..."
+			"Usage: --start village|hand|practice|yard --out DIR [--shots 0,2] [--delay MS] ACTION ..."
 		)
 		quit(2)
 		return
@@ -85,12 +85,14 @@ func _run() -> void:
 	game.save = Save.new(slot)
 	seed(12345)
 	game.v._rng.seed = 12345
-	if start == "hand":
+	if start in ["hand", "yard"]:
 		# Set up a captain at the port with an eastbound route before _ready.
 		game.story.river = 4
 		game.story.briefed = true
 		game.story.ship = 1
 		game.chart.route.append(Vector2(2.5, 0))
+		if start == "yard":
+			game.v.coins = 5
 	root.add_child(game)
 	await process_frame
 	await RenderingServer.frame_post_draw
@@ -98,6 +100,9 @@ func _run() -> void:
 	if ok and start == "hand":
 		_key(KEY_SPACE)
 		ok = game.v.phase == "sailing" and game.v.turn == 1
+	elif ok and start == "yard":
+		_key(KEY_E)
+		ok = game.modal == "ship"
 	elif ok and start == "practice":
 		if game.hud.hits.has("practice"):
 			_move(game.hud.hits["practice"].get_center())

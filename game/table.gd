@@ -27,6 +27,7 @@ var chart := Chart.new()
 var desk := Desk.new()
 var hud := Hud.new()
 var hand := Hand.new()
+var yard := preload("res://ui/shipyard.gd").new()
 var pieces := preload("res://ui/piece_box.gd").new()
 var tray := preload("res://game/ship_tray.gd").new()
 var exchange := preload("res://ui/exchange.gd").new()
@@ -107,6 +108,10 @@ func _ready() -> void:
 	hand.setup(desk.camera, art)
 	desk.camera.add_child(tray)
 	tray.setup(desk.camera)
+	# A camera tween advances after _process. Apply its new field of view
+	# immediately so the tray cannot slide under the tools for one frame.
+	desk.projection_changed.connect(tray.anchor_to_lens)
+	add_child(yard)
 	add_child(pieces)
 	pieces.setup(self)
 	add_child(exchange)
@@ -125,7 +130,7 @@ func _ready() -> void:
 func _refresh(persist := true) -> void:
 	chart.show_tip = false
 	chart.tutorial = story.river if story.inland() else -1
-	chart.range_limit = 3.25 if story.ship == 2 else 2.5
+	chart.range_limit = Story.MILES[2 if story.ship == 2 else 1]
 	chart.planning = (
 		not story.inland() and not story.pending and v.phase in ["port", "sailing"] and tool < 2
 	)
@@ -160,12 +165,8 @@ func _sync_tray() -> void:
 	if not tray.visible:
 		return
 	if v.phase == "port":
-		var crew_stats: Dictionary = v.CREWS[crew]
-		var extra := 2 if v.large_hull else 0
-		var hull: int = crew_stats.hull + extra
-		var food: int = crew_stats.food + extra + bonus()
-		var hold: int = crew_stats.capacity + extra * 2 + 2 * v.level
-		tray.sync(hull, hull, food, food, 0, hold, v.coins, 2, 0, true)
+		var spec: Dictionary = v.loadout(crew, v.large_hull, bonus())
+		tray.sync(spec.hull, spec.hull, spec.food, spec.food, 0, spec.capacity, v.coins, 2, 0, true)
 	else:
 		tray.sync(
 			v.hull, v.max_hull, v.food, v.max_food, v.loot, v.capacity, v.coins, v.ap, v.reserved()
@@ -269,16 +270,22 @@ func on_sheet(p: Vector2) -> bool:
 	return chart.contains(chart.point(location))
 
 
+func _can_drop(p: Vector2) -> bool:
+	return on_sheet(p) and not pieces.is_return_target(p) and hud.hit(p) == ""
+
+
 func _input(event: InputEvent) -> void:
 	if travelling or previewing:
 		_travel_input(event)
 		return
 	if pieces.input(event):
 		return
+	if modal == "ship" and yard.handle(event, self):
+		return
 	if modal == "exchange" and exchange.handle(event):
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_E and modal == "exchange":
+		if event.keycode == KEY_E and modal in ["exchange", "ship"]:
 			act("back")
 		elif event.keycode == KEY_ESCAPE:
 			if _drag != -1:
@@ -307,6 +314,8 @@ func _input(event: InputEvent) -> void:
 			)
 		elif hidden_ui or desk.inspecting:
 			return
+		elif event.keycode == KEY_G and v.phase in ["port", "sailing"]:
+			act("fleet")
 		elif event.keycode == KEY_E and not story.inland():
 			act("tray_cargo")
 		elif event.keycode == KEY_M and not story.inland():
@@ -332,9 +341,11 @@ func _input(event: InputEvent) -> void:
 			act("tool4")
 	elif event is InputEventMouseMotion:
 		if _drag != -1:
-			if on_sheet(event.position):
+			if _can_drop(event.position):
 				_drag_to = chart.point(desk.paper_at(event.position))
 				desk.arrange(chart, _drag, _drag_to)
+			else:
+				desk.arrange(chart)
 			return
 		if _right_down and not desk.focused and modal == "" and chart.draft.is_empty():
 			if desk.inspecting or event.position.distance_to(_press) > 3:
@@ -383,7 +394,7 @@ func _input(event: InputEvent) -> void:
 				_drag = -1
 				if id >= 0 and pieces.is_return_target(event.position):
 					_return_pin(id)
-				elif on_sheet(event.position) and event.position.distance_to(_last_drag) > 4.:
+				elif _can_drop(event.position) and event.position.distance_to(_last_drag) > 4.:
 					var point := chart.point(desk.paper_at(event.position))
 					if id == -2:
 						_move_piece(point)
@@ -392,7 +403,7 @@ func _input(event: InputEvent) -> void:
 						chart.pins[id].pos = point
 						message = "棋子已挪动。"
 						sound.play("place")
-				elif on_sheet(event.position):
+				elif _can_drop(event.position):
 					if id == -2 and tool == 7:
 						_move_piece(chart.point(desk.paper_at(event.position)))
 					elif id >= 0 and tool == 0:
@@ -432,6 +443,7 @@ func _release_look() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		pieces.cancel()
+		yard.dragging = false
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and modal == "exchange":
 		exchange.cancel_drag()
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _drag != -1:
@@ -492,6 +504,7 @@ func _on_paper(local: Vector2, _insert := false) -> void:
 					_drag = i
 					_drag_to = chart.pins[i].pos
 					_last_drag = desk.screen_for(local)
+					desk.arrange(chart, _drag, _drag_to)
 					hud.queue_redraw()
 					return
 		if (
@@ -503,6 +516,7 @@ func _on_paper(local: Vector2, _insert := false) -> void:
 			_drag = -2
 			_drag_to = chart.marker
 			_last_drag = desk.screen_for(local)
+			desk.arrange(chart, _drag, _drag_to)
 			return
 	match tool:
 		0:
@@ -840,11 +854,22 @@ func act(id: String) -> void:
 		return
 	var previous := v.phase
 	match id:
+		"fleet":
+			if modal == "" and v.phase in ["port", "sailing"]:
+				_open_yard()
+			return
+		"model0", "model1", "model2":
+			if modal == "ship":
+				yard.show_model(int(id[-1]))
+				hud.queue_redraw()
+				sound.play("place")
+			return
 		"tray_hull", "tray_food", "tray_cargo", "tray_coins", "tray_ap", "stores", "supply0", "supply1", "supply2":
 			if story.inland() or v.phase not in ["port", "sailing"]:
 				return
 			if id == "tray_coins" or v.phase == "port":
-				modal = "ship"
+				_open_yard()
+				return
 			elif id == "tray_ap":
 				discard_page = 0
 				modal = "decks"
@@ -856,7 +881,7 @@ func act(id: String) -> void:
 			sound.play("draw")
 			return
 		"practice":
-			if modal == "help" or (story.inland() and modal == ""):
+			if modal == "help" or (story.inland() and modal in ["", "ship"]):
 				exchange.open(true)
 				modal = "exchange"
 				hud.clear_hover()
@@ -945,6 +970,13 @@ func act(id: String) -> void:
 			modal = ""
 			set_view(true)
 		"back", "mark_ok":
+			if modal == "ship":
+				yard.dragging = false
+				modal = ""
+				hud.clear_hover()
+				_refresh(false)
+				sound.play("click")
+				return
 			if modal == "exchange":
 				exchange.close()
 				modal = ""
@@ -970,7 +1002,7 @@ func act(id: String) -> void:
 			if sponsor and not bonus():
 				message = "向东至少 1.5 海里、南北偏差不超过 0.65。"
 		"upgrade":
-			if v.upgrade():
+			if not story.inland() and (modal != "ship" or yard.stage == story.ship) and v.upgrade():
 				message = v.note
 				sound.play("coin")
 		"begin":
@@ -1057,6 +1089,14 @@ func act(id: String) -> void:
 		if v.phase == "lost":
 			sound.play("lost")
 	_refresh()
+
+
+func _open_yard() -> void:
+	modal = "ship"
+	yard.show_model(story.ship)
+	hud.clear_hover()
+	_refresh(false)
+	sound.play("draw")
 
 
 func location_label() -> String:

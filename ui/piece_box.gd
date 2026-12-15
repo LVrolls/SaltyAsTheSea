@@ -9,7 +9,7 @@ const VELVET := Color("133839")
 const TILE := 128.
 const BOX := Rect2(1427, 501, 185, 248)
 var _portrait: SubViewport
-var _ghost := Pins.new()
+var _over_paper := false
 var _kind := -1
 var _at := Vector2.ZERO
 var _start := Vector2.ZERO
@@ -18,8 +18,6 @@ var g
 
 func setup(table) -> void:
 	g = table
-	g.desk.add_child(_ghost)
-	_ghost.visible = false
 
 
 func _prepare() -> void:
@@ -94,7 +92,7 @@ func shelf(h) -> void:
 	h._box(label, Color("f8d993"), RIM, 5, 2)
 	var text: String = "拖到海图"
 	if _kind >= 0:
-		text = "松手落子" if _ghost.visible else "移到图内"
+		text = "松手落子" if _over_paper else "移到图内"
 	elif g._drag >= 0:
 		text = "拖回收起"
 	elif g.chart.pins.size() >= 180:
@@ -107,7 +105,7 @@ func shelf(h) -> void:
 
 
 func draw_pickup(h) -> void:
-	if _kind >= 0 and not _ghost.visible:
+	if _kind >= 0 and not _over_paper:
 		_icon(h, _kind, _at - Vector2(0, 19), 42.)
 
 
@@ -123,13 +121,15 @@ func _valid(p: Vector2) -> bool:
 
 func _release() -> void:
 	_kind = -1
-	_ghost.visible = false
+	_over_paper = false
 	g.hud.clear_hover()
 	g.hud.queue_redraw()
 
 
 func cancel() -> void:
 	if _kind >= 0:
+		if _over_paper:
+			g.desk.arrange(g.chart)
 		_release()
 
 
@@ -162,10 +162,13 @@ func input(event: InputEvent) -> bool:
 		return true
 	if event is InputEventMouseMotion:
 		_at = event.position
-		_ghost.visible = _valid(_at)
-		if _ghost.visible:
-			var base: Vector3 = g.desk._on_table(g.desk.paper_at(_at))
-			_ghost.sync([{"kind": _kind, "at": base + Vector3.UP * 4.}])
+		if _valid(_at):
+			_over_paper = true
+			var point: Vector2 = g.chart.point(g.desk.paper_at(_at))
+			g.desk.arrange(g.chart, g.chart.pins.size(), point, _kind)
+		elif _over_paper:
+			_over_paper = false
+			g.desk.arrange(g.chart)
 		g.hud.queue_redraw()
 	elif event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
@@ -173,15 +176,18 @@ func input(event: InputEvent) -> bool:
 		elif event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 			var i := _kind
 			var p: Vector2 = event.position
-			_release()
 			if _start.distance_to(p) < 7.:
+				cancel()
 				if not g.desk.focused and g.tool == 8 + i:
 					g.act("tool7" if g.story.pending else "tool0")
 				else:
 					g.act("tool%d" % (8 + i))
 			elif _valid(p):
+				_release()
 				g.put_pin(i, g.chart.point(g.desk.paper_at(p)))
 				g._refresh()
+			else:
+				cancel()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		cancel()
 	return true

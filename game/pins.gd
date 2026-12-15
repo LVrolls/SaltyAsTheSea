@@ -18,6 +18,10 @@ const KRAKEN := 3
 var _batches: Array[MultiMesh] = []
 var _last: Array = []
 var _surface := SurfaceTool.new()
+var _held_kind := -1
+var _held_instance := 0
+var _held_shadow := 0
+var _foot := Vector3.ZERO
 
 
 func sync(items: Array) -> void:
@@ -27,10 +31,16 @@ func sync(items: Array) -> void:
 		_cast_pieces()
 	# A dragged marker may be edited in-place by the chart.
 	_last = items.duplicate(true)
+	_held_kind = -1
 	var groups := [[], [], [], [], []]
 	for marker: Dictionary in items:
 		var kind: int = marker.kind
 		if kind >= 0 and kind < COLORS.size():
+			if marker.get("held", false):
+				_held_kind = kind
+				_held_instance = groups[kind].size()
+				_held_shadow = groups[SHADOW].size()
+				_foot = marker.at
 			groups[kind].append(marker.at)
 			var scale_xz := 1.25 if kind == KRAKEN else 1.0
 			groups[SHADOW].append(
@@ -50,6 +60,19 @@ func sync(items: Array) -> void:
 				batch.set_instance_transform(j, groups[k][j])
 			else:
 				batch.set_instance_transform(j, Transform3D(Basis.IDENTITY, groups[k][j]))
+
+
+# Only the miniature leaves the paper. Its contact disc stays at the drop point.
+func lift(height: float, contact: float) -> void:
+	if _held_kind >= 0:
+		_batches[_held_kind].set_instance_transform(
+			_held_instance, Transform3D(Basis.IDENTITY, _foot + Vector3.UP * height)
+		)
+		var size := contact * (1.25 if _held_kind == KRAKEN else 1.)
+		_batches[SHADOW].set_instance_transform(
+			_held_shadow,
+			Transform3D(Basis.IDENTITY.scaled(Vector3(size, 1., size)), _foot + Vector3.UP * .24)
+		)
 
 
 func _cast_pieces() -> void:

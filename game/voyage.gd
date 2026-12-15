@@ -413,14 +413,26 @@ func home() -> bool:
 	return true
 
 
+# The harbour preview, the three-dimensional tray and the submitted loadout
+# must always agree, including refits, the hired crew and sponsor's provisions.
+func loadout(crew: int, large: bool, extra_food: int) -> Dictionary:
+	var ship: Dictionary = CREWS[crew]
+	return {
+		"hull": ship.hull + (2 if large else 0),
+		"food": ship.food + (2 if large else 0) + extra_food,
+		"capacity": ship.capacity + level * 2 + (4 if large else 0),
+		"oars": ship.oars + level
+	}
+
+
 func _reset_ship() -> void:
-	var ship: Dictionary = CREWS[build_id]
-	max_hull = ship.hull + (2 if large_hull else 0)
-	max_food = ship.food + (2 if large_hull else 0) + (2 if sponsored else 0)
+	var spec := loadout(build_id, large_hull, 2 if sponsored else 0)
+	max_hull = spec.hull
+	max_food = spec.food
 	hull = max_hull
 	food = max_food
-	capacity = ship.capacity + level * 2 + (4 if large_hull else 0)
-	oars = ship.oars + level
+	capacity = spec.capacity
+	oars = spec.oars
 
 
 func upgrade_cost() -> int:

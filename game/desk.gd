@@ -1,5 +1,7 @@
 extends Node3D
 ## A seated viewpoint over a physical desk. World distances are in millimetres.
+signal projection_changed
+
 const Diorama = preload("res://game/diorama.gd")
 const Ship = preload("res://game/ship.gd")
 const Surface = preload("res://game/surface.gdshader")
@@ -31,6 +33,13 @@ var camera := Camera3D.new()
 var focused := false
 var inspecting := false
 var _motion: Tween
+var _guide := MeshInstance3D.new()
+var _boat_contact: MeshInstance3D
+var _pickup: Tween
+var _held := -1
+var _lowering := false
+var _lift := 0.0
+var _pin_count := 0
 var _transition: Tween
 var _look := Vector2.ZERO
 var _lean := 0.0
@@ -96,6 +105,7 @@ func build(ink: Node2D) -> void:
 	boat = Ship.new()
 	add_child(boat)
 	add_child(counters)
+	_build_guide()
 	add_child(village)
 	harbor.set_harbor()
 	add_child(harbor)
@@ -179,6 +189,7 @@ func _pose(t: float) -> void:
 	camera.position = EYE.lerp(LEAN, t) + Vector3(0, 60, 0) * sin(t * PI)
 	camera.rotation_degrees = Vector3(-lerpf(PITCH, 70, t) + _look.y, _look.x, 0)
 	camera.fov = lerpf(FOV, 55, t) + maxf(_look.y, 0.) * .33
+	projection_changed.emit()
 
 
 func set_focus(value: bool, animated := true) -> void:
@@ -267,6 +278,7 @@ func sailing_pose(strength: float, elapsed: float, turn: float) -> void:
 		(.38 * sin(elapsed * 1.9) + turn * .45) * strength
 	)
 	camera.fov = lerpf(FOV, 45.75, strength)
+	projection_changed.emit()
 
 
 func piece_hit(pointer: Vector2, base: Vector2, height: float, radius: float) -> bool:
@@ -276,7 +288,72 @@ func piece_hit(pointer: Vector2, base: Vector2, height: float, radius: float) ->
 	return closest.distance_to(pointer) <= radius * _focal_length() / -view.z
 
 
-func arrange(sheet, drag_index := -1, drag_pos := Vector2.ZERO) -> void:
+# A fine two-tone keyline outside the coin stays readable over ink and folds.
+func _build_guide() -> void:
+	for part in boat.get_children():
+		if part is MeshInstance3D and part.mesh is PlaneMesh:
+			_boat_contact = part
+	var plane := PlaneMesh.new()
+	plane.size = Vector2.ONE * 2.
+	var mat := ShaderMaterial.new()
+	mat.shader = Shader.new()
+	mat.shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never;
+uniform float amount;
+void fragment() {
+	float r = length(2. * UV - 1.);
+	float aa = max(fwidth(r), .001);
+	float d = abs(r - .80);
+	float ink = 1. - smoothstep(.055, .055 + aa, d);
+	float gold = 1. - smoothstep(.008, .008 + aa, d);
+	float point = 1. - smoothstep(.065, .065 + aa, r);
+	float haze = .13 * (1. - smoothstep(.06, 1., r));
+	ALBEDO = mix(vec3(.055, .19, .18), vec3(1., .89, .5), max(gold, point));
+	ALPHA = amount * max(haze, max(.79 * ink, point));
+}
+"""
+	plane.material = mat
+	_guide.mesh = plane
+	_guide.name = "Landing"
+	_guide.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_guide.hide()
+	add_child(_guide)
+
+
+func _raise(amount: float) -> void:
+	_lift = amount
+	# As the base lifts, its dark contact shadow contracts to the centre mark.
+	var contact := lerpf(1., .19, smoothstep(0., .72, amount))
+	if _held == -2:
+		boat.get_node("Vessel").position.y = (56. + 12. * _lean) * amount / boat.scale.y
+		_boat_contact.scale = Vector3.ONE * contact
+	else:
+		counters.lift((37. + 9. * _lean) * amount, contact)
+	_guide.mesh.material.set_shader_parameter("amount", amount)
+
+
+func _clear_lift() -> void:
+	if _pickup:
+		_pickup.kill()
+	_raise(0.)
+	_guide.hide()
+	_held = -1
+	_lowering = false
+
+
+func _carry(id: int, foot: Vector3, radius: float) -> void:
+	_guide.position = foot + Vector3.UP * .8
+	_guide.scale = Vector3.ONE * ((radius + 4.) / .8)
+	_guide.show()
+	if id != _held:
+		_held = id
+		_pickup = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_pickup.tween_method(_raise, 0., 1., .14)
+	_raise(_lift)
+
+
+func arrange(sheet, drag_index := -1, drag_pos := Vector2.ZERO, from_box := -1) -> void:
 	# Only two already printed features have miniatures. Neither follows
 	# a sighting, the current sea area or the simulated position.
 	var home: bool = sheet.page == Vector2i.ZERO and not sheet.zoomed
@@ -285,12 +362,26 @@ func arrange(sheet, drag_index := -1, drag_pos := Vector2.ZERO) -> void:
 	village.position = _on_table(Vector2(434, 264))
 	harbor.position = _on_table(Vector2(504, 250))
 	boat.set_stage(scenery.cabin._stage)
+	# A rack preview occupies the next free slot only in the rendering batch.
+	# On release that same slot can settle without duplicating the new counter.
+	var count: int = sheet.pins.size() + int(from_box >= 0)
+	if _held != -1:
+		if _lowering or _pin_count != count or drag_index not in [-1, _held]:
+			_clear_lift()
+		elif drag_index == -1:
+			_lowering = true
+			_pickup.kill()
+			_pickup = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			_pickup.tween_method(_raise, _lift, 0., .13)
+			_pickup.tween_callback(_clear_lift)
+	_pin_count = count
+	var active: int = _held if _lowering else drag_index
 	var entries := []
-	for i in sheet.pins.size():
-		var pin: Dictionary = sheet.pins[i]
-		var pos: Vector2 = drag_pos if drag_index == i else pin.pos
+	for i in _pin_count:
+		var pos: Vector2 = drag_pos if drag_index == i else sheet.pins[i].pos
 		if sheet.contains(pos):
-			entries.append({"at": _on_table(sheet.pixel(pos)), "kind": pin.kind})
+			var kind: int = from_box if i == sheet.pins.size() else sheet.pins[i].kind
+			entries.append({"at": _on_table(sheet.pixel(pos)), "kind": kind, "held": i == active})
 	counters.sync(entries)
 	var marker: Vector2 = drag_pos if drag_index == -2 else sheet.marker
 	boat.visible = sheet.contains(marker)
@@ -298,3 +389,13 @@ func arrange(sheet, drag_index := -1, drag_pos := Vector2.ZERO) -> void:
 		# Let the village and lock remain readable on the overview during lessons.
 		boat.scale = Vector3.ONE * (0.97 if sheet.tutorial >= 0 and not sheet.zoomed else 1.48)
 		place(sheet.pixel(marker), false)
+	if active >= 0:
+		for item in entries:
+			if item.held:
+				_carry(active, item.at, 18.75 if item.kind == counters.KRAKEN else 15.)
+				return
+	elif active == -2 and boat.visible:
+		_carry(active, boat.position, 24. * boat.scale.x)
+		return
+	if _held != -1:
+		_clear_lift()
