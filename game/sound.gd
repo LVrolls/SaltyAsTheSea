@@ -2,6 +2,8 @@ extends Node
 
 # Small, reusable PCM samples. A separate RNG keeps sound independent of voyage rolls.
 const RATE := 16000
+const EFFECTS := &"Salty Effects"
+const AMBIENCE := &"Salty Ambience"
 var _rng := RandomNumberGenerator.new()
 var _enabled := true
 var _loops: Array[AudioStreamPlayer] = []
@@ -13,6 +15,25 @@ var _surge := 0.
 var _side := 0
 var _last_roll := -1.
 var _elapsed := -1.
+
+
+# Weather and sailing keep their own dynamic mix. The two bus gains apply
+# after that mix, including changes made while a sound is already playing.
+static func _bus(label: StringName) -> int:
+	var index := AudioServer.get_bus_index(label)
+	if index < 0:
+		index = AudioServer.bus_count
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(index, label)
+	return index
+
+
+static func set_levels(effects: int, ambience: int, muted: bool) -> void:
+	for channel in [EFFECTS, AMBIENCE]:
+		var index := _bus(channel)
+		var percent := clampi(effects if channel == EFFECTS else ambience, 0, 100)
+		AudioServer.set_bus_mute(index, muted or percent == 0)
+		AudioServer.set_bus_volume_db(index, linear_to_db(percent * .01) if percent else -80.)
 
 
 func _ready() -> void:
@@ -363,6 +384,7 @@ func _player(
 		wav.loop_end = samples.size()
 	var player := AudioStreamPlayer.new()
 	player.name = label
+	player.bus = AudioServer.get_bus_name(_bus(AMBIENCE if loop else EFFECTS))
 	player.stream = wav
 	player.max_polyphony = 1 if loop else 2
 	player.volume_db = -6.0 if loop else 0.0

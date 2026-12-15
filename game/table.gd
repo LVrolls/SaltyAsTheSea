@@ -1,5 +1,8 @@
 extends Node3D
 ## Gameplay coordinator: only estimated positions and observations reach the sheet.
+signal menu_requested
+signal preferences_changed
+
 const Voyage = preload("res://game/voyage.gd")
 const Navigation = preload("res://game/navigation.gd")
 const Desk = preload("res://game/desk.gd")
@@ -12,6 +15,10 @@ const Story = preload("res://game/story.gd")
 const Atlas = preload("res://game/atlas.gd")
 const PREVIEW_SECONDS := 10.
 const WELCOME := "从白帆港画出第一段航向。每次最远 2.5 海里。"
+# The table also runs on its own for isolated playtests.
+var has_menu := false
+var fast_passages := false
+var invert_zoom := false
 var story := Story.new()
 var canal := Story.Canal.new()
 var river_run := preload("res://game/canal_run.gd").new()
@@ -90,6 +97,7 @@ func _ready() -> void:
 		desk.watch.soft = prefs.get("soft_light", false)
 		message = str(prefs.get("message", WELCOME))
 		story.restore(prefs.get("story", {}))
+		chart.official = story.licensed and prefs.get("official") == true
 		if prefs.has("view_center"):
 			chart.focus_on(prefs.view_center, prefs.zoom)
 		elif not story.inland():
@@ -97,9 +105,11 @@ func _ready() -> void:
 	if story.inland():
 		chart.marker = Chart.RIVER[story.river]
 		chart.page = Vector2i.ZERO
-		chart.zoomed = story.briefed or story.river > 0
+		chart.zoomed = prefs.get("inset", story.briefed or story.river > 0) == true
 		tool = lesson_tool()
 		message = lesson_help()
+	elif chart.page == Vector2i.ZERO and prefs.get("inset") == true:
+		chart.zoomed = true
 	sound.set_enabled(audio_on)
 	add_child(sound)
 	if DisplayServer.get_name() != "headless" and get_window().mode == Window.MODE_WINDOWED:
@@ -159,7 +169,7 @@ func _ready() -> void:
 	_resting_view()
 	_refresh(false)
 	if story.trading and modal == "":
-		river_run.open(self)
+		river_run.open(self, true)
 
 
 func _refresh(persist := true) -> void:
@@ -229,6 +239,8 @@ func _checkpoint() -> void:
 				"message": message,
 				"view_center": chart.view_center,
 				"zoom": chart.magnification,
+				"inset": chart.zoomed,
+				"official": chart.official,
 				"story": story.pack()
 			}
 		)
@@ -345,7 +357,38 @@ func _hand_input(event: InputEvent) -> void:
 		_put_back_card()
 
 
+func can_pause() -> bool:
+	return (
+		has_menu
+		and not travelling
+		and not previewing
+		and not _panning
+		and _drag == -1
+		and chart.draft.is_empty()
+		and hand.held < 0
+		and not _right_down
+		and pieces._kind == -1
+		and (modal == "" or (modal == "canal" and river_run.holding == ""))
+	)
+
+
+func _pause() -> void:
+	if can_pause():
+		get_viewport().set_input_as_handled()
+		hud.clear_hover()
+		menu_requested.emit()
+
+
 func _input(event: InputEvent) -> void:
+	if (
+		has_menu
+		and event is InputEventKey
+		and event.pressed
+		and not event.echo
+		and event.keycode == KEY_F10
+	):
+		_pause()
+		return
 	if modal == "canal":
 		river_run.input(event)
 		return
@@ -436,6 +479,8 @@ func _input(event: InputEvent) -> void:
 				act("tool7" if story.pending else "tool0")
 			elif hidden_ui or desk.focused:
 				set_view(false)
+			else:
+				_pause()
 		elif modal != "" or _drag != -1 or not chart.draft.is_empty():
 			return
 		elif event.keycode == KEY_TAB:
@@ -451,6 +496,7 @@ func _input(event: InputEvent) -> void:
 				if window.mode == Window.MODE_FULLSCREEN
 				else Window.MODE_FULLSCREEN
 			)
+			preferences_changed.emit()
 		elif hidden_ui or desk.inspecting:
 			return
 		elif event.keycode == KEY_C:
@@ -573,7 +619,7 @@ func _input(event: InputEvent) -> void:
 				and hud.hit(event.position) == ""
 			):
 				if _drag == -1 and chart.draft.is_empty() and not _right_down:
-					_zoom(desk.paper_at(event.position), 1.25 if toward else .8)
+					_zoom(desk.paper_at(event.position), 1.25 if toward != invert_zoom else .8)
 			elif toward != desk.focused:
 				set_view(toward)
 			return
@@ -1113,6 +1159,9 @@ func _conclude() -> void:
 
 
 func act(id: String) -> void:
+	if id == "menu":
+		_pause()
+		return
 	if modal == "canal":
 		river_run.action(id)
 		return
@@ -1264,6 +1313,7 @@ func act(id: String) -> void:
 			return
 		"soft_light":
 			desk.watch.soft = not desk.watch.soft
+			preferences_changed.emit()
 		"talk":
 			_talk(1 if story.river == 3 else 0)
 		"ask":
@@ -1368,6 +1418,7 @@ func act(id: String) -> void:
 		"sound":
 			audio_on = not audio_on
 			sound.set_enabled(audio_on)
+			preferences_changed.emit()
 		"sponsor":
 			sponsor = not sponsor
 			_plan_message()
@@ -1385,7 +1436,8 @@ func act(id: String) -> void:
 				or not v.begin(crew, bonus() > 0)
 			):
 				return
-			nav.begin(chart.route, randi())
+			# Draw from the saved career state, independent of menu and sound RNG.
+			nav.begin(chart.route, hash([v._rng.state, v.runs, "sea"]))
 			story.supplied.clear()
 			v.draw_clue = nav.hint
 			chart.route = nav.route
@@ -1400,7 +1452,7 @@ func act(id: String) -> void:
 			sound.play("sail")
 			_resting_view()
 		"step", "cruise":
-			_depart(id == "cruise")
+			_depart(id == "cruise" or fast_passages)
 			return
 		"dock":
 			var cargo := v.loot

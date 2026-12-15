@@ -91,7 +91,16 @@ static func _header(h, r) -> void:
 		"quiet",
 		18
 	)
-	if not h.g.story.inland():
+	if h.g.has_menu:
+		h._button(
+			"menu",
+			Rect2(1340, 84, 231, 43),
+			"菜单   F10" if h.g.story.inland() else "重游  ·  菜单   F10",
+			true,
+			"quiet",
+			17
+		)
+	elif not h.g.story.inland():
 		h._type(1345, 108, "重游 · 不动海船货款", 18, h.WHITE, 236, 1)
 
 

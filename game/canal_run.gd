@@ -24,7 +24,7 @@ var _focused := false
 var _basis: Basis
 
 
-func open(g) -> void:
+func open(g, restoring := false) -> void:
 	if g.modal not in ["", "help", "talk"] or g.travelling or g.previewing or g.story.river < 3:
 		return
 	if (
@@ -40,7 +40,8 @@ func open(g) -> void:
 	_basis = g.desk.boat.basis
 	rules = g.canal
 	if g.story.canal.is_empty() or rules.done(g.story.canal):
-		g.story.canal = Canal.fresh()
+		var market_seed := hash([g.v._rng.seed, g.story.canal.get("seed", 0), "market"])
+		g.story.canal = Canal.fresh(market_seed)
 	state = g.story.canal
 	g.story.trading = true
 	g.modal = "canal"
@@ -58,7 +59,7 @@ func open(g) -> void:
 	sheet = Sheet.new()
 	sheet.scale = g.chart.scale
 	g.desk.viewport.add_child(sheet)
-	_arrive()
+	_arrive(not restoring)
 
 
 func _refresh(save := false) -> void:
@@ -69,7 +70,7 @@ func _refresh(save := false) -> void:
 		_g._checkpoint()
 
 
-func _arrive() -> void:
+func _arrive(persist := true) -> void:
 	flying = false
 	stop = rules.current(state)
 	sheet.build(rules.places(state), state.step, stop.chapter)
@@ -81,7 +82,7 @@ func _arrive() -> void:
 	notice = state.last
 	if state.step == 0 and notice.is_empty():
 		notice = "先逛集市，再选一件事。选好就开船。"
-	_refresh(true)
+	_refresh(persist)
 
 
 func close(purchased := false) -> void:
@@ -225,6 +226,9 @@ func cancel_chip() -> void:
 
 
 func action(id: String) -> void:
+	if id == "menu":
+		_g.act("menu")
+		return
 	if id in ["back", "canal_close"]:
 		if page != "landing":
 			page = "landing"

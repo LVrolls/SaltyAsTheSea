@@ -348,6 +348,8 @@ func _river() -> void:
 	var tagline: String = ["纪伯指了指海图上画好的那片河口。", "柳堤下，鱼群正在抢水。", "前方的水闸已经打开。", "阿澜正替船行招揽脚力。"][chapter]
 	if g.desk.focused:
 		_box(Rect2(0, 0, 1600, 86), INK, GOLD, 0)
+		if g.has_menu:
+			_button("menu", Rect2(583, 20, 139, 45), "菜单   F10", true, "quiet", 17)
 		_type(47, 55, "陆地篇    /    " + Story.STOPS[chapter], 27, WHITE, 500, 0, true)
 		_button(
 			"estuary",
@@ -469,7 +471,10 @@ func _header(title: String = "", subtitle: String = "") -> void:
 	_type(88, 51, title, 22, INK, 142, 0, true)
 	_type(88, 79, subtitle, 16, INK, 142)
 	_tab("help", Rect2(1305, 16, 168, 51), "航海手册", Color("255051"))
-	_tab("sound", Rect2(1482, 16, 106, 51), "声音开" if g.audio_on else "静音", Color("634531"), 16)
+	if g.has_menu:
+		_tab("menu", Rect2(1482, 16, 106, 51), "菜单", Color("634531"), 18)
+	else:
+		_tab("sound", Rect2(1482, 16, 106, 51), "声音开" if g.audio_on else "静音", Color("634531"), 16)
 	_watch(Vector2(1451, 81))
 
 

@@ -74,7 +74,7 @@ func _init(path: String = PATH) -> void:
 		_legacy_path = directory.path_join("captain.save")
 
 
-func write(voyage, nav, chart, preferences: Dictionary) -> bool:
+static func snapshot(voyage, nav, chart, preferences: Dictionary) -> Dictionary:
 	var data := {
 		"voyage": _capture(voyage, VOYAGE),
 		"nav": _capture(nav, NAV),
@@ -84,7 +84,15 @@ func write(voyage, nav, chart, preferences: Dictionary) -> bool:
 	# The navigator owns the shared course while at sea.
 	if voyage.phase == "sailing":
 		data.chart.route = data.nav.route
-	if not _valid(data, voyage, nav, chart):
+	return data if _valid(data, voyage, nav, chart) else {}
+
+
+func write(voyage, nav, chart, preferences: Dictionary) -> bool:
+	return store_snapshot(snapshot(voyage, nav, chart, preferences))
+
+
+func store_snapshot(data: Dictionary) -> bool:
+	if data.is_empty():
 		return false
 	var payload := var_to_bytes(data)
 	if payload.is_empty() or payload.size() > MAX_BYTES:
@@ -131,8 +139,9 @@ static func _read_checked(path: String, version: int) -> Dictionary:
 	return data
 
 
-func read(voyage, nav, chart) -> Dictionary:
-	var data := _read_checked(_path, VERSION)
+## Menu previews and reads must apply the same migrations and validations.
+static func validated(path: String, voyage, nav, chart) -> Dictionary:
+	var data := _read_checked(path, VERSION)
 	if data.is_empty() or data.has("error"):
 		return data
 	# v0.4.0 used the same envelope but kept no stores or discard history.
@@ -149,6 +158,13 @@ func read(voyage, nav, chart) -> Dictionary:
 				v.slips.append({})
 	if not _valid(data, voyage, nav, chart):
 		return {"error": "存档数据无效。"}
+	return data
+
+
+func read(voyage, nav, chart) -> Dictionary:
+	var data := validated(_path, voyage, nav, chart)
+	if data.is_empty() or data.has("error"):
+		return data
 	# A prior in-flight checkpoint may have shared the route. Let the next
 	# checkpoint restore two independent plans before deciding what to share.
 	if is_same(chart.route, nav.route):
