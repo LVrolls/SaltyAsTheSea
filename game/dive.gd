@@ -30,6 +30,7 @@ var depth := 0
 var weight := 0
 var haul := 0
 var loot := 0
+var posted := false
 var marks := 0
 var relic := false
 var relic_name := "信物"
@@ -53,6 +54,7 @@ func start(seed_value: int, wreck_profile: int) -> void:
 	weight = 0
 	haul = 0
 	loot = 0
+	posted = false
 	marks = 0
 	relic = false
 	done = false
@@ -61,6 +63,16 @@ func start(seed_value: int, wreck_profile: int) -> void:
 	_gap = _rng.randi_range(1, 2)
 	log = "凑齐两枚封印，船长室只开一次。"
 	_deal()
+
+
+## Only this deal offers the choice. Taking any cabin leaves the letters behind.
+func offer() -> int:
+	if done or marks != 2 or loot >= MAX_LOOT:
+		return 0
+	for c in cards:
+		if c.relic:
+			return 1
+	return 0
 
 
 func can_act(id: String) -> bool:
@@ -91,7 +103,12 @@ func act(id: String) -> bool:
 	actions.append(id)
 	match id:
 		"surface":
+			var reward := offer()
+			posted = reward > 0
+			loot += reward
 			_surface()
+			if posted:
+				log = "上浮带回 %d 宝，交信另得 1 银。" % haul
 		"tool":
 			tools -= 1
 			var gain := mini(3, MAX_AIR - oxygen)

@@ -12,7 +12,13 @@ class Proof:
 	var edges := 0
 
 	func _label(
-		_at: Vector2, text: String, _size: int, _tint: Color, _width := 200., _halo := false
+		_at: Vector2,
+		text: String,
+		_size: int,
+		_tint: Color,
+		_width := 200.,
+		_halo := false,
+		_edge := PAPER
 	) -> void:
 		labels.append(text.replace(" ", ""))
 

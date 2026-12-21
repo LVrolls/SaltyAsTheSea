@@ -103,11 +103,11 @@ func _loose_frame(zero: Vector2, spacing: float) -> void:
 
 
 func _label(
-	at: Vector2, text: String, size: int, tint: Color, width := 200.0, halo := false
+	at: Vector2, text: String, size: int, tint: Color, width := 200.0, halo := false, edge := PAPER
 ) -> void:
 	var pos := at - Vector2(width / 2, 0)
 	if halo:
-		draw_string_outline(SERIF, pos, text, HORIZONTAL_ALIGNMENT_CENTER, width, size, 4, PAPER)
+		draw_string_outline(SERIF, pos, text, HORIZONTAL_ALIGNMENT_CENTER, width, size, 4, edge)
 	draw_string(SERIF, pos, text, HORIZONTAL_ALIGNMENT_CENTER, width, size, tint)
 
 
@@ -694,13 +694,20 @@ func _estuary() -> void:
 	draw_polyline(coast, Color("28606841"), 13. * pen, smooth)
 	draw_polyline(coast, Color("35837a80"), 8. * pen, smooth)
 	draw_polyline(coast, PAPER, 5.5 * pen, smooth)
-	draw_colored_polygon(coast.slice(0, -1), Color("d2c587"))
+	draw_colored_polygon(coast.slice(0, -1), Color("e0d597"))
 	draw_polyline(coast, Color("788043a6"), 4. * pen, smooth)
 	draw_polyline(coast, INK, 1.5 * pen, smooth)
 	for i in range(2, coast.size() - 2, 2):
 		var p := coast[i]
 		var inside := (coast[i + 1] - coast[i - 1]).orthogonal().normalized()
 		draw_line(p, p - inside * rng.randf_range(2, 5), SHADE, .9 * pen, smooth)
+	# A broken stippled line around the outer edge of the coastal wash.
+	for j in range(3, coast.size() - 3, 2):
+		var normal := (coast[j + 3] - coast[j - 3]).orthogonal().normalized()
+		var p := coast[j] + normal * pen * (10. + 2. * sin(j * .5))
+		draw_circle(p, pen, Color("2c645c87"), true, -1., smooth)
+		if j % 3 != 0:
+			draw_circle(p + normal * 4. * pen, .8 * pen, Color("2c645c66"), true, -1., smooth)
 	var knots := [
 		Vector2(356, 336.25),
 		Vector2(384.5, 341),
@@ -762,10 +769,10 @@ func _shore_labels() -> void:
 	if magnification < .8:
 		return
 	var labels := [
-		[Vector2(302, 390), "芦灯渔村", 18],
-		[Vector2(435, 327), "柳堤", 15],
-		[Vector2(489, 296), "旧水闸", 15],
-		[Vector2(565, 367), "白帆港", 21]
+		[Vector2(285, 385), "芦灯渔村", 22],
+		[Vector2(437, 331), "柳堤", 21],
+		[Vector2(490, 297), "旧水闸", 20],
+		[Vector2(580, 367), "白帆港", 22]
 	]
 	for item in labels:
 		var p: Vector2 = origin + (item[0] - ORIGIN) * magnification
@@ -773,11 +780,11 @@ func _shore_labels() -> void:
 		var width: float = item[1].length() * size + 6
 		if item[1] == "芦灯渔村" and magnification > 1.25:
 			var village := origin + (Vector2(369, 351) - ORIGIN) * magnification
-			p = village + Vector2(-67, 39)
+			p = village + Vector2(-30. * magnification - width * .5, 39)
 			if AREA.has_point(village):
 				p.x = maxf(p.x, AREA.position.x + width * .5 + 2.)
 		if item[1] == "白帆港" and AREA.has_point(origin):
-			p.x = clampf(origin.x + 17., AREA.position.x + width * .5, AREA.end.x - width * .5)
+			p.x = clampf(origin.x + 32., AREA.position.x + width * .5, AREA.end.x - width * .5)
 			p.y = minf(origin.y + 36. * magnification + 26., AREA.end.y - 9.)
 			if p.y - origin.y < 15. * magnification + 24.:
 				p.y = origin.y - 15. * magnification - 8.
@@ -787,7 +794,8 @@ func _shore_labels() -> void:
 				var a := origin + (Vector2(369, 351) - ORIGIN) * magnification
 				if AREA.has_point(a):
 					draw_line(a, p + Vector2(23, -18), FADED, 1.25, true)
-			_label(p, item[1], size, TEAL if item[1] == "白帆港" else INK, width, true)
+			var ink := TEAL if item[1] == "白帆港" else Color("374337")
+			_label(p, item[1], size, ink, width, true, Color("fff4d6"))
 
 
 func _island_engraving(rng: RandomNumberGenerator, pen: float, smooth: bool) -> void:

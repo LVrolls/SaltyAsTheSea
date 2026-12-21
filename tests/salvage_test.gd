@@ -183,6 +183,49 @@ func _descent() -> void:
 	g.act("back")
 
 
+func _my_mark() -> void:
+	var guess := Vector2(1.18, -.38)
+	var before := _models()
+	g.act("wreck")
+	await _press("wreck_ink")
+	var ink = g.printshop
+	_check(not g.desk.boat.visible, "lift boat off the ink")
+	_check(g.modal == "stamp" and ink.cut == 6 and ink.label.text == "报晓号", "ready carved name")
+	_check(
+		not ink.anchor.is_finite() and g.chart.marks.is_empty(),
+		"no true position or prefilled anchor"
+	)
+	g.act("back")
+	_check(g.desk.boat.visible and _models() == before, "return boat without printing")
+	g.act("wreck")
+	g.act("wreck_ink")
+	ink._print(guess)
+	_check(
+		g.chart.marks.back().pos == guess and g.chart.marks.back().caption,
+		"stamp captain's estimate"
+	)
+	g.act("stamp_undo")
+	_check(not g.salvage.old_mark(g.chart).is_finite(), "undo removes the index")
+	ink.label.text = "报晓号"
+	ink._print(guess)
+	g.act("back")
+	await _reload()
+	g.chart.focus_on(Vector2(3, 1))
+	g.act("wreck")
+	_check(g.salvage.book(g).marked, "own ink survives restart")
+	await _press("wreck_ink")
+	_check(
+		g.modal == "" and g.desk.focused and g.chart.view_center == guess,
+		"find last handwritten mark"
+	)
+	_check(
+		g.story.pending and g.chart.marker == Vector2.ZERO and g.nav.wreck_here() == 0,
+		"no fix or pawn movement"
+	)
+	g.set_view(false)
+	g.act("find")
+
+
 func _second_wreck() -> void:
 	g._on_paper(g.chart.pixel(FIRST))
 	g._on_paper(g.chart.pixel(Vector2(4.4, -2)))
@@ -225,6 +268,8 @@ func _run() -> void:
 		_launch()
 	if not failures:
 		await _descent()
+	if not failures:
+		await _my_mark()
 	if not failures:
 		_second_wreck()
 	g.queue_free()

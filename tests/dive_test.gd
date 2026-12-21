@@ -9,6 +9,7 @@ func _initialize() -> void:
 	_equipment()
 	_pressure()
 	_captain()
+	_letters()
 	_replay()
 	print("dive: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
@@ -33,6 +34,8 @@ func _state(d: Dive) -> Array:
 		d.weight,
 		d.haul,
 		d.loot,
+		d.offer(),
+		d.posted,
 		d.marks,
 		d.relic,
 		d.lost,
@@ -43,9 +46,9 @@ func _state(d: Dive) -> Array:
 	]
 
 
-func _play(n: int, line := "") -> Dive:
+func _play(n: int, line := "", profile := 0) -> Dive:
 	var d := Dive.new()
-	d.start(n, 0)
+	d.start(n, profile)
 	for id in line.split(" ", false):
 		_check(d.act(id), "seed %d: %s in %s" % [n, id, line])
 	return d
@@ -108,6 +111,7 @@ func _captain() -> void:
 	_check(skip.act("2") and not skip.relic and not skip.done, "leave the relic behind")
 	for c in skip.cards:
 		_check(not c.mark and not c.relic, "only one opportunity")
+	_check(skip.offer() == 0 and skip.act("surface") and not skip.posted, "offer expired")
 	var exact := _play(0, "2 tool 1 1")
 	_check(exact.done and exact.oxygen == 0 and exact.relic and exact.loot == 1, "last breath")
 	_reject(exact, ["surface", "1", "lamp", "tool"])
@@ -119,6 +123,36 @@ func _captain() -> void:
 	var bust := _play(3, "0 tool 0 2 0 2")
 	_check(bust.done and bust.lost and not bust.relic and bust.loot == 0 and bust.haul == 0, "bust")
 	_reject(bust, ["surface", "0", "tool", "lamp"])
+
+
+func _letters() -> void:
+	# This v0.12.0 save has one breath left. Both ordinary cabins bust,
+	# while opening the captain's cabin spends exactly the remaining air.
+	var d := _play(11, "1 tool 2", 3)
+	_check(d.oxygen == 1 and d.haul == 3 and d.marks == 2, "resume old seal choice")
+	_check(d.offer() == 1 and d.loot == 0 and not d.posted, "preview only")
+	_check(d.act("surface") and d.done and d.posted and not d.relic, "post letters")
+	_check(d.loot == 1 and d.haul == 3 and d.offer() == 0 and d.log.contains("交信"), "receipt")
+	_reject(d, ["surface"])
+	d.start(11, 3)
+	_check(not d.posted and d.offer() == 0 and d.loot == 0, "reset receipt")
+	for id in ["0", "1", "2"]:
+		var alternative := _play(11, "1 tool 2 " + id, 3)
+		_check(alternative.done and not alternative.posted, "no automatic bounty")
+		if id == "2":
+			_check(alternative.relic and alternative.loot == 1, "original last-breath reward")
+		else:
+			_check(alternative.lost and alternative.loot == 0, "original bust")
+	for id in ["lamp", "tool"]:
+		var prepared := _play(5, "2 1")
+		_check(prepared.act(id) and prepared.offer() == 1, "tools preserve the offer")
+	var bonus := _play(18, "1 2 tool 2 0 2 0")
+	_check(bonus.loot == 3 and bonus.act("surface") and bonus.loot == 4, "fourth silver")
+	var capped := _play(5, "2 1")
+	capped.haul = 20
+	capped.loot = 4
+	_check(capped.offer() == 0 and capped.act("surface"), "cap hides the offer")
+	_check(not capped.posted and capped.loot == 4, "no double credit")
 
 
 func _replay() -> void:

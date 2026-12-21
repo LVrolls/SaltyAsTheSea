@@ -269,17 +269,29 @@ func _equipment(h, d, peek: Dictionary, practice: bool) -> void:
 	h._line(1112, 668, 416)
 	h._type(1113, 711, "已获 %d 宝" % d.haul, 28, LIGHT.lerp(HONEY, _pulse), 197, 0, true)
 	h._type(1315, 711, "负重 %d" % d.weight, 26, LIGHT, 212, 2, true)
-	h._type(1113, 753, "每 5 宝换 1 银，最多 4 银", 19, CELADON, 410)
+	var bonus: int = d.offer()
+	var value_note := "每 5 宝换 1 银，最多 4 银"
+	if bonus:
+		value_note = "每 5 宝换 1 银   ·   现值 %d 银，交信 +%d 银" % [d.loot, bonus]
+	h._type(
+		1113, 753, value_note, 21 if bonus else 19, HONEY if bonus else CELADON, 416, 0, bonus > 0
+	)
 	var load_note := "负重每满 3 多耗 1 气，已计入牌面"
 	var drag := 0
 	if peek and d.depth + 1 < d.MAX_DEPTH and peek.low < d.oxygen:
 		drag = floori((d.weight + peek.weight) / 3.) - floori(d.weight / 3.)
-	if drag:
+	if bonus:
+		load_note = "仅限本层，进任一舱就放弃交信酬金。"
+	elif drag:
 		load_note = "选此舱后负重 %d，下层起再多耗 %d 气" % [d.weight + peek.weight, drag]
-	h._type(1113, 791, load_note, 19, CORAL if drag else CELADON, 410)
+	h._type(1113, 791, load_note, 19, CORAL if drag or bonus else CELADON, 416)
 	var verb := "上浮  ·  带回 %d 银%s    空格" % [d.loot, "和信物" if d.relic else ""]
 	if practice:
 		verb = "结束试潜    空格"
+	if bonus:
+		verb = (
+			("上浮交信  ·  试算 %d 银    空格" if practice else "上浮交信  ·  共 %d 银    空格") % (d.loot + bonus)
+		)
 	h._button(
 		"dive_surface",
 		Rect2(1112, 839, 416, 85),
@@ -292,7 +304,7 @@ func _equipment(h, d, peek: Dictionary, practice: bool) -> void:
 
 func _receipt(h, d, wreck: Dictionary, practice: bool) -> void:
 	Station.clipboard(h)
-	var result := "气尽失手" if d.lost else "平安上浮"
+	var result := "气尽失手" if d.lost else ("已上浮交信" if d.posted else "平安上浮")
 	var outcome := "未带回" if not d.relic else ("练习中寻回" if practice else "已寻回")
 	var keep := "已入账" if d.loot else ("打捞物尽失" if d.lost else "不足 5 宝")
 	if practice:
@@ -315,7 +327,10 @@ func _receipt(h, d, wreck: Dictionary, practice: bool) -> void:
 	h._type(769, 329, result, 32, RED if d.lost else INK, 468, 0, true)
 	h._type(769, 379, d.log, 21, INK, 479, 0)
 	var labels := ["打捞", "信物", "银币"]
-	var amounts := ["%d 宝" % d.haul, outcome, "%d 银   ·   %s" % [d.loot, keep]]
+	var haul := "%d 宝折 %d 银" % [d.haul, d.loot - int(d.posted)]
+	if d.posted:
+		haul += "   ·   交信 +1 银"
+	var amounts := [haul, outcome, "%d 银   ·   %s" % [d.loot, keep]]
 	for i in 3:
 		var y := 466 + 87 * i
 		h._type(768, y, labels[i], 23, INK, 123, 0, true)
@@ -350,13 +365,23 @@ func draw(h, d, wreck: Dictionary, practice: bool) -> void:
 	_depth(h, d, wreck)
 	_dial(h, d, peek)
 	_equipment(h, d, peek, practice)
-	var line: String = d.log if d.actions else "点选一舱下潜，随时可以上浮。"
-	if not peek.is_empty() and peek.risk == 1:
+	var line: String = d.log
+	if not d.actions:
+		line = "点选一舱下潜。集齐两枚封印，可交信或进船长室找%s。" % wreck.relic
+	if peek and d.offer():
+		var silver := mini(d.MAX_LOOT, floori((d.haul + peek.value) / float(d.SILVER)))
+		var relic: String = "和" + wreck.relic if peek.relic else ""
+		line = "进%s后上浮，可带回 %d 银%s。" % [peek.title, silver, relic]
+		if peek.risk:
+			line += "若透支，打捞物尽失。"
+	elif not peek.is_empty() and peek.risk == 1:
 		line = "这一舱可能透支。失手会丢掉本次的全部打捞物。"
 	elif h.hover == "dive_lamp" and d.can_act("lamp"):
 		line = "看清本层三舱的耗气，选中一舱多得 2 宝。"
 	elif h.hover == "dive_surface":
 		line = "上浮就结束本次练习。" if practice else "上浮后本航不能再潜这艘船。"
+		if d.offer():
+			line = "上浮交信，这次就不能再找%s。" % wreck.relic
 	elif h.hover == "dive_back":
 		line = "离开练习，本次进度不保留。" if practice else "可续潜，靠港结算前记得上浮。"
 	h._type(63, 958, line, 22, LIGHT, 985, 1, true)

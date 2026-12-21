@@ -204,6 +204,8 @@ func _refresh(persist := true) -> void:
 		and tool < 2
 	)
 	desk.arrange(chart, _drag, _drag_to)
+	if modal == "stamp":
+		desk.boat.hide()
 	chart.queue_redraw()
 	desk.redraw()
 	hud.queue_redraw()

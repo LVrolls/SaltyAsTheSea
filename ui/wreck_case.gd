@@ -522,7 +522,7 @@ func _note(h, book: Dictionary, art) -> void:
 		0,
 		true
 	)
-	_letter(h, 127, 838, item.ending if found else "集齐两枚封印，进船长室找信物。", 21, 440)
+	_letter(h, 127, 838, item.ending if found else "集齐双印，可上浮交信，或进船长室找信物。", 21, 440)
 	art.relic(h, Vector2(649, 825), i, true)
 	h.draw_texture_rect(_paper, PAGE, false, Color("d5a85e15"))
 	# The bottom corner folds over the final printed rule.
@@ -613,7 +613,8 @@ func _controls(h, book: Dictionary) -> void:
 		h._type(869, 764, book.status, 22, PALE, 612, 1)
 	var actions := [["wreck_practice", "试潜   P"]]
 	if book.plot:
-		actions.append(["wreck_plot", "画航线   R"])
+		actions.append(["wreck_ink", "看旧记 G" if book.get("marked", false) else "印沉船 G"])
+		actions.append(["wreck_plot", "量海图 R"])
 	if book.can_dive:
 		actions.append(["wreck_start", "下潜   空格"])
 	var w := minf(385., 648. / actions.size() - 14.)

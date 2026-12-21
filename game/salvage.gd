@@ -21,6 +21,38 @@ func _live(g, site: int) -> Dictionary:
 	return {}
 
 
+# A name in the player's own hand is the only index to the old position.
+# No site, course, sighting or real-world distance is read by this lookup.
+func old_mark(chart) -> Vector2:
+	for i in range(chart.marks.size() - 1, -1, -1):
+		var mark: Dictionary = chart.marks[i]
+		if mark.name == Wrecks.ITEMS[index].title and mark.get("caption", true):
+			return mark.pos
+	return Vector2.INF
+
+
+func _ink(g) -> void:
+	if not book(g).plot:
+		return
+	var name: String = Wrecks.ITEMS[index].title
+	var previous := old_mark(g.chart)
+	_show(g, "")
+	if previous.is_finite():
+		g.chart.focus_on(previous, maxf(g.chart.magnification, 1.5))
+		g.message = "「%s」在你上次落笔的地方。" % name
+		g.set_view(true)
+		return
+	if not g.chart.contains(g.chart.marker):
+		g.chart.focus_on(g.chart.marker)
+	g.printshop.open()
+	g.printshop.cut = 6
+	g.printshop.size_id = 0
+	g.printshop.dye = 1
+	g.printshop.label.text = name
+	g.printshop.hint = "青圈是船棋原位。点图印下「%s」。" % name
+	g.printshop._redraw()
+
+
 func book(g) -> Dictionary:
 	var near := _near(g)
 	var underway: bool = g.v.phase == "sailing"
@@ -63,6 +95,7 @@ func book(g) -> Dictionary:
 		"status": status,
 		"can_dive": can_dive,
 		"plot": not inland and g.v.phase in ["port", "sailing"],
+		"marked": not inland and old_mark(g.chart).is_finite(),
 		"practice_only": inland
 	}
 
@@ -137,6 +170,8 @@ func _move(g, id: String) -> void:
 					result += "收下%s。" % item.relic
 				if dive.loot > 0 or dive.relic:
 					g.sound.play("coin")
+			if dive.posted:
+				result = "交信上浮，共得 %d 银。" % dive.loot
 			g.message = item.title + " · " + result
 			g.story.note(g.message)
 		else:
@@ -165,6 +200,8 @@ func action(g, id: String) -> void:
 		"wreck_start":
 			if book(g).can_dive:
 				_begin(g, false)
+		"wreck_ink":
+			_ink(g)
 		"wreck_plot":
 			if book(g).plot:
 				var item: Dictionary = Wrecks.ITEMS[index]
@@ -210,6 +247,7 @@ func input(g, event: InputEvent) -> void:
 							KEY_W: "back",
 							KEY_P: "wreck_practice",
 							KEY_SPACE: "wreck_start",
+							KEY_G: "wreck_ink",
 							KEY_R: "wreck_plot"
 						}
 						. get(k, "")

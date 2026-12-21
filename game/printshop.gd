@@ -129,6 +129,22 @@ func _mark(point: Vector2) -> Dictionary:
 func _proof() -> void:
 	if _g.modal != "stamp":
 		return
+	# Lift the miniature off the paper so it cannot cover the new print.
+	# Leave a faint registration ring at the captain's estimate only.
+	if _g.chart.contains(_g.chart.marker):
+		var pawn: Vector2 = _g.chart.pixel(_g.chart.marker)
+		if _g.chart.AREA.grow(-19).has_point(pawn):
+			for i in 4:
+				_overlay.draw_arc(
+					pawn,
+					17.,
+					i * PI * .5 - .48,
+					i * PI * .5 + .48,
+					12,
+					Color("12575ba3"),
+					1.6,
+					true
+				)
 	if erasing:
 		if erase_index >= 0:
 			_ring(_g.chart.marks[erase_index])
