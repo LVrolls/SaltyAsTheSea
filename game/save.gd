@@ -482,7 +482,8 @@ static func _valid_chart(n: Dictionary, c: Dictionary) -> bool:
 
 
 static func _plain(value, depth := 0) -> bool:
-	if depth > 8:
+	# An open consignment can contain a manifest inside the current reach.
+	if depth > 12:
 		return false
 	if value is Dictionary:
 		for key in value:

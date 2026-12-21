@@ -308,9 +308,32 @@ func _lessons() -> void:
 	_check(g.modal == "canal" and g.story.trading, "pilot opens the trading voyage")
 
 
+func _pick_quay(i: int) -> void:
+	var g = harbor.game
+	var at: Vector2 = g.desk.screen_for(g.river_run.sheet.nodes[i])
+	_mouse(at, true)
+	_mouse(at, false)
+	await _settle("play")
+	_check(g.river_run.dest == i, "map selected destination " + str(i))
+	await _click("sail")
+
+
 func _bookmarks() -> void:
 	var g = harbor.game
-	await _click("pick0")
+	await _click("patron")
+	_check(g.river_run.page == "patron" and not g.hud.hits.has("charter"), "no unearned fare")
+	await _key(KEY_B)
+	await _click("bill0")
+	var turn: Dictionary = g.river_run.detour()
+	_check(
+		g.river_run.express == 0 and turn.quay == 1 and turn.extra == 0 and not turn.late,
+		"stop on the way"
+	)
+	await _click("detour")
+	_check(
+		g.river_run.dest == 1 and g.river_run.express == -1, "preview the detour without committing"
+	)
+	await _click("sail")
 	if g.river_run.flying:
 		await _key(KEY_SPACE)
 	first = _snapshot()
@@ -326,7 +349,9 @@ func _bookmarks() -> void:
 	await _click("resume", "play")
 	_check(g.river_run.page == "market", "resume returns to open market")
 	await _key(KEY_E)
+	await _click("deals")
 	await _click("pick1")
+	await _pick_quay(2)
 	second = _snapshot()
 	_check(
 		second.chapter.canal.cargo["盐"] == 1 and second.chapter.canal.step == 2, "one salt bag sold"

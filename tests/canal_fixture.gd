@@ -1,26 +1,29 @@
 extends RefCounted
 
 
-## Complete legal jobs on a fresh save to reach the ocean for unrelated tests.
-## The UI/checkpoint campaign is exercised separately by waterway_test.gd.
+## Pay the boatbuilder through valid freight actions. Ocean tests want to
+## start with no bonus silver, so collect the shortfall on return charters.
 static func finish(g) -> void:
 	if g.modal != "canal":
 		push_error("Expected canal journey after meeting the pilot.")
 		return
 	var s: Dictionary = g.story.canal
-	for i in range(96):
-		if g.canal.done(s):
-			break
-		var offers: Array = g.canal.current(s).choices
-		var choice := 0
-		for j in offers.size():
-			if offers[j].available:
-				choice = j
-				break
-		if g.canal.choose(s, choice) == "":
-			push_error("Unplayable canal stop %s" % s.step)
+	while s.step < 80:
+		if g.canal.dispatch(s, "go10") == "":
+			push_error("Missing outlet")
 			return
-	if not g.canal.done(s):
+	for attempt in 6:
+		if g.canal.ready(s):
+			break
+		g.canal.dispatch(s, "extra0")
+		for i in 5:
+			for n in s.cargo[g.canal.GOODS[i]]:
+				g.canal.dispatch(s, "sell%d" % i)
+		for id in ["batch0", "go2", "fulfil0", "go3", "batch1", "go5", "fulfil1", "go10"]:
+			if g.canal.dispatch(s, id) == "":
+				push_error("Could not sign freight receipt: " + id)
+				return
+	if g.canal.dispatch(s, "pay") == "":
 		push_error("Ship was not paid for.")
 		return
 	g.river_run.close(true)

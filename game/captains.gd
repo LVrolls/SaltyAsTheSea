@@ -143,7 +143,7 @@ func _data(path: String) -> Dictionary:
 func _stage(story: Dictionary, voyage: Dictionary) -> String:
 	var canal: Dictionary = story.get("canal", {})
 	if not canal.is_empty() and (story.get("trading", false) or story.river == 3):
-		return "白帆港 · 付船款" if canal.step == Story.Canal.LEGS else "运河 · 第 %d 站" % (canal.step + 1)
+		return _berth(canal)
 	if story.get("river", 4) < 4:
 		return "河口 · " + Story.STOPS[story.river]
 	match voyage.phase:
@@ -154,6 +154,14 @@ func _stage(story: Dictionary, voyage: Dictionary) -> String:
 		"banked":
 			return "靠港 · 已卸货"
 	return "白帆港 · 待发"
+
+
+func _berth(canal: Dictionary) -> String:
+	if canal.step == Story.Canal.LEGS:
+		return "白帆港 · 付船款"
+	if canal.has("river"):
+		return ("回运" if canal.river.extra else "运河") + " · 第 %d 折" % (canal.river.leaf + 1)
+	return "运河 · 第 %d 站" % (canal.step + 1)
 
 
 func _detail(data: Dictionary, story: Dictionary) -> String:

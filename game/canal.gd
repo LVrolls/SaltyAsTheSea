@@ -2,6 +2,7 @@ extends RefCounted
 ## A single downstream freight run. Cash, the five hold slots and promises
 ## made on the river belong to the little skiff until the ship changes hands.
 
+const Freight = preload("res://game/freight.gd")
 const Upper = preload("res://game/canal_upper.gd")
 const Lower = preload("res://game/canal_lower.gd")
 const CHAPTERS := Upper.CHAPTERS + Lower.CHAPTERS
@@ -102,7 +103,13 @@ func _silver(amount: int) -> int:
 
 
 func bonus(s: Dictionary) -> int:
-	return _silver(s.coins) if done(s) else 0
+	return projected_bonus(s) if done(s) else 0
+
+
+func projected_bonus(s: Dictionary) -> int:
+	var surplus: int = s.coins if done(s) else maxi(0, capital(s) - PRICE)
+	var timely := int(s.has("river") and s.river.extra == 0)
+	return mini(3, timely + _silver(surplus))
 
 
 func can_pilot(s: Dictionary) -> bool:
@@ -132,6 +139,15 @@ func pilot_amount(s: Dictionary, action: String) -> int:
 
 
 func pilot(s: Dictionary, action: String) -> String:
+	if s.has("river"):
+		return ""
+	var result := pilot_reward(s, action)
+	if result != "":
+		s.receipts.append(action)
+	return result
+
+
+func pilot_reward(s: Dictionary, action: String) -> String:
 	var amount := pilot_amount(s, action)
 	if not amount:
 		return ""
@@ -147,7 +163,6 @@ func pilot(s: Dictionary, action: String) -> String:
 			s.cargo[good] += 1
 			s.last = "钩起一只浮箱，里头的%s还干着。%s +1" % [good, good]
 	s.piloted = action
-	s.receipts.append(action)
 	return s.last
 
 
@@ -220,7 +235,7 @@ func market(s: Dictionary) -> Array[Dictionary]:
 
 
 func trade(s: Dictionary, good: String, quantity: int) -> String:
-	if s.step >= LEGS or good not in GOODS or quantity == 0:
+	if s.has("river") or s.step >= LEGS or good not in GOODS or quantity == 0:
 		return ""
 	if quantity < -s.cargo[good] or quantity > _stock(s) or used(s) + quantity > CAPACITY:
 		return ""
@@ -271,6 +286,8 @@ func _forecast(s: Dictionary) -> String:
 # promise made, promise required]. No inventory deltas are applied until
 # all requirements pass, including when a stale button event is received.
 func _reason(s: Dictionary, action: Array) -> String:
+	if s.has("river") and action.size() > 6 and action[6] != "" and s.flags.has(action[6]):
+		return "已办妥"
 	if action.size() > 7 and action[7] != "" and not s.flags.has(action[7]):
 		return "缺%s的约定" % _origins[action[7]]
 	if s.coins + action[2] < 0:
@@ -330,10 +347,24 @@ func current(s: Dictionary) -> Dictionary:
 
 
 func choose(s: Dictionary, index: int) -> String:
-	if index < 0 or done(s):
+	if index < 0 or done(s) or s.has("river"):
 		return ""
 	if s.step == LEGS:
 		return _settle(s, index)
+	var line := errand(s, index)
+	if line == "":
+		return ""
+	s.receipts.append(index)
+	s.step += 1
+	s.bought = 0
+	s.piloted = ""
+	s.last = line
+	return s.last
+
+
+func errand(s: Dictionary, index: int) -> String:
+	if s.step >= LEGS or index < 0:
+		return ""
 	var actions: Array = STOPS[s.step][4]
 	if index >= actions.size():
 		return ""
@@ -347,12 +378,25 @@ func choose(s: Dictionary, index: int) -> String:
 		s.reputation += action[5]
 	if action.size() > 6 and action[6] != "":
 		s.flags[action[6]] = true
-	s.receipts.append(index)
-	s.step += 1
-	s.bought = 0
-	s.piloted = ""
-	s.last = action[1]
-	return s.last
+	return action[1]
+
+
+func dispatch(s: Dictionary, id: String) -> String:
+	return Freight.act(self, s, id)
+
+
+func replay(s: Dictionary, entry: Variant) -> String:
+	if entry is String and entry.begins_with("~"):
+		return dispatch(s, entry.substr(1))
+	if s.has("river"):
+		return ""
+	if entry is int:
+		return choose(s, entry)
+	if entry is String:
+		return pilot(s, entry)
+	if entry is Array and entry.size() == 2 and entry[0] is String and entry[1] is int:
+		return trade(s, entry[0], entry[1])
+	return ""
 
 
 func _wage(s: Dictionary, index: int) -> int:
@@ -432,20 +476,13 @@ static func valid(s: Dictionary) -> bool:
 		or not s.get("receipts") is Array
 	):
 		return false
-	# Per stop: one decision, one pilot, two purchases and up to five
-	# single-unit sales plus anything just bought or recovered.
-	if s.receipts.size() > LEGS * 12 + WORK.size() + 1:
+	# Pre-chart receipts remain playable up to the migration boundary.
+	# Each later day is bounded by the bell budget and local stock.
+	if s.receipts.size() > 8192:
 		return false
 	var model := new()
 	var restored := fresh(s.seed)
 	for entry in s.receipts:
-		var result := ""
-		if entry is int:
-			result = model.choose(restored, entry)
-		elif entry is String:
-			result = model.pilot(restored, entry)
-		elif entry is Array and entry.size() == 2 and entry[0] is String and entry[1] is int:
-			result = model.trade(restored, entry[0], entry[1])
-		if result == "":
+		if model.replay(restored, entry) == "":
 			return false
 	return restored == s

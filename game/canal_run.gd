@@ -1,8 +1,14 @@
 extends RefCounted
 ## The dispatch book, cargo and bargains are persistent. The paper and
 ## the little ship moving between wharves are a disposable view of that book.
-const Sheet = preload("res://game/canal_sheet.gd")
+const Sheet = preload("res://game/waterways.gd")
 const Face = preload("res://ui/canal_case.gd")
+const Freight = preload("res://game/freight.gd")
+const Market = preload("res://game/canal_market.gd")
+const Fair = preload("res://game/canal_fair.gd")
+const Letters = preload("res://game/canal_letters.gd")
+const Shop = preload("res://ui/river_shop.gd")
+const FairFace = preload("res://ui/canal_fair.gd")
 const Canal = preload("res://game/canal.gd")
 var sheet: Sheet
 var stop: Dictionary
@@ -19,6 +25,18 @@ var leaf := 0
 var holding := ""
 var grabbed := -1
 var pointer := Vector2.ZERO
+var dest := -1
+var fair_draft := {}
+var bills: Array[Dictionary] = []
+var charter := {}
+var badges: Array[Dictionary] = []
+var letter := {}
+var route := {}
+var next_bill := ""
+var express := -1
+var duration := 1.
+var heading := ""
+var mouse_quay := -1
 var _g
 var _focused := false
 var _basis: Basis
@@ -43,6 +61,12 @@ func open(g, restoring := false) -> void:
 		var market_seed := hash([g.v._rng.seed, g.story.canal.get("seed", 0), "market"])
 		g.story.canal = Canal.fresh(market_seed)
 	state = g.story.canal
+	if not state.has("river"):
+		rules.dispatch(state, "open")
+	fair_draft.clear()
+	dest = -1
+	holding = ""
+	grabbed = -1
 	g.story.trading = true
 	g.modal = "canal"
 	g.flight.stop()
@@ -72,17 +96,206 @@ func _refresh(save := false) -> void:
 
 func _arrive(persist := true) -> void:
 	flying = false
-	stop = rules.current(state)
-	sheet.build(rules.places(state), state.step, stop.chapter)
-	_g.desk.redraw()
-	_g.desk.place(sheet.nodes[sheet.stop], false)
-	_g.desk.face(Vector2.RIGHT if sheet.stop < 5 else Vector2.LEFT)
-	_g.desk.watch.show_hour(7. + (state.step % 10) * .95)
+	dest = -1
+	route = {}
+	express = -1
+	mouse_quay = -1
+	fair_draft.clear()
 	page = "landing"
 	notice = state.last
-	if state.step == 0 and notice.is_empty():
-		notice = "先逛集市，再选一件事。选好就开船。"
+	_sync_desk()
+	if state.step < Canal.LEGS:
+		_g.desk.boat.show()
+		_g.desk.place(sheet.nodes[sheet.stop], false)
+		_g.desk.face(Vector2.RIGHT if sheet.nodes[sheet.stop].x < 550 else Vector2.LEFT)
+		_g.desk.watch.show_hour(7. + state.river.clock * .84)
+	else:
+		_g.desk.boat.hide()
 	_refresh(persist)
+
+
+func _sync_desk() -> void:
+	stop = rules.current(state)
+	bills = Market.orders(state)
+	charter = Freight.Charters.offer(state)
+	letter = Letters.note(state)
+	next_bill = Freight.forecast(state)
+	if express >= 0 and (express >= bills.size() or bills[express].missing or bills[express].done):
+		express = -1
+	badges.clear()
+	var index: int = state.river.leaf
+	sheet.returning = state.river.extra > 0
+	if state.step == 80:
+		heading = "白帆港船坞"
+		sheet.chart(rules.places(state), index * 10, Canal.CHAPTERS[index], -1, badges)
+		_g.desk.redraw()
+		return
+	for i in 10:
+		var marked := false
+		for o in bills:
+			if o.to == i and not o.done and not o.late:
+				marked = true
+		var data := {
+			"buy": "",
+			"sell": "",
+			"fair": "" if Fair.done(state, i) else Fair.title(state, i),
+			"order": marked,
+			"tale": not state.river.extra and i in letter.targets,
+			"visited": index * 10 + i in state.river.visited,
+			"done": index * 10 + i in state.river.served,
+		}
+		for row in Market.market(state, i):
+			if row.low and row.stock:
+				data.buy = row.good
+			if row.high:
+				data.sell = row.good
+		badges.append(data)
+	_chart()
+
+
+func _chart() -> void:
+	route = Freight.trip(state, dest)
+	sheet.chart(rules.places(state), state.step, stop.chapter, dest, badges)
+	_g.desk.redraw()
+
+
+func place(i: int) -> String:
+	if i == 10:
+		return (
+			"白帆港船坞"
+			if state.river.extra or state.river.leaf == 7
+			else Canal.CHAPTERS[state.river.leaf + 1]
+		)
+	return Canal.STOPS[state.river.leaf * 10 + i][1]
+
+
+func _select(i: int, ticket := -1) -> void:
+	if state.step == 80 or i < 0 or i > 10:
+		return
+	page = "landing"
+	dest = -1 if i == state.step % 10 else i
+	express = ticket if dest >= 0 else -1
+	_chart()
+	_refresh()
+
+
+func _commit(id: String, cue := "coin") -> bool:
+	var result: String = rules.dispatch(state, id)
+	if result == "":
+		return false
+	notice = result
+	_g.sound.play(cue)
+	_sync_desk()
+	_refresh(true)
+	return true
+
+
+func _sail() -> void:
+	if dest < 0 or route.is_empty() or not route.allowed:
+		return
+	before = sheet.stop
+	heading = place(dest)
+	var result: String = rules.dispatch(state, "go%d" % dest)
+	if result.is_empty():
+		return
+	if express >= 0 and dest < 10:
+		var paid: String = rules.dispatch(state, "fulfil%d" % express)
+		if paid != "":
+			result = paid
+	notice = result
+	flying = true
+	sailed = 0.
+	duration = clampf(.55 + route.cost * .32, .85, 2.4) * (.54 if _g.fast_passages else 1.)
+	_g.sound.play("sail")
+	_refresh(true)
+
+
+func tick(dt: float) -> void:
+	if not flying:
+		return
+	sailed = minf(sailed + dt / duration, 1.)
+	var t := smoothstep(0., 1., sailed)
+	_g.desk.place(sheet.cruise(before, dest, t), false)
+	_g.desk.face(
+		(
+			sheet.cruise(before, dest, minf(1., t + .02))
+			- sheet.cruise(before, dest, maxf(0., t - .02))
+		)
+	)
+	if sailed >= 1.:
+		_g.sound.play("dock" if dest == 10 else "arrive")
+		_arrive(false)
+
+
+func _order(i: int) -> void:
+	if i < 0 or i >= bills.size():
+		return
+	var o: Dictionary = bills[i]
+	if o.done or state.river.clock + Sheet.cost(state.river.leaf, state.step % 10, o.to) > o.time:
+		return
+	if o.available:
+		_commit("fulfil%d" % i)
+		return
+	if o.missing.is_empty():
+		_select(o.to, i)
+		return
+	var here: int = state.step % 10
+	var lot := Freight.bundle(state, o)
+	if not lot.is_empty() and (here in o.sources or not _has_source(o)):
+		if dest >= 0:
+			_select(here)
+		if not _commit("batch%d" % i):
+			notice = "现钱不够，先卖点货。" if state.coins < lot.cost else "货舱不够，先腾几格。"
+			page = "market"
+			_refresh()
+		elif bills[i].missing.is_empty() and here != o.to:
+			_select(o.to, i)
+		return
+	_find_goods(o)
+
+
+func _find_goods(o: Dictionary) -> void:
+	for candidate in o.sources:
+		if not Freight.bundle(state, o, candidate).is_empty():
+			_select(candidate)
+			return
+	for candidate in 10:
+		if not Freight.bundle(state, o, candidate).is_empty():
+			_select(candidate)
+			return
+	_select(o.to)
+	notice = "这批货已断市。看看工坊和拍场。"
+	_refresh()
+
+
+# Never substitute a detour for the chosen destination. The cargo stays
+# aboard until the player gives it away or explicitly confirms delivery.
+func detour() -> Dictionary:
+	if express < 0 or dest < 0 or route.is_empty():
+		return {}
+	var best := {}
+	var here: int = state.step % 10
+	var reach: int = state.river.leaf
+	for q in letter.targets:
+		if q == here or q == dest:
+			continue
+		var leg := Sheet.cost(reach, here, q)
+		if state.river.clock + leg > Freight.BELLS:
+			continue
+		var cost := leg + Sheet.cost(reach, q, dest)
+		var delta: int = cost - route.cost
+		if best and best.extra <= delta:
+			continue
+		var late: bool = state.river.clock + cost > bills[express].time
+		best = {"quay": q, "extra": delta, "late": late}
+	return best
+
+
+func _has_source(o: Dictionary) -> bool:
+	for candidate in o.sources:
+		if not Freight.bundle(state, o, candidate).is_empty():
+			return true
+	return false
 
 
 func close(purchased := false) -> void:
@@ -92,6 +305,7 @@ func close(purchased := false) -> void:
 	sheet = null
 	_g.chart.show()
 	_g.desk.counters.show()
+	_g.desk.boat.show()
 	_g.modal = ""
 	_g.story.trading = false
 	_g.desk.set_focus(_focused, false)
@@ -107,41 +321,6 @@ func close(purchased := false) -> void:
 	if not deliver:
 		_g.desk.boat.basis = _basis
 	_g.sound.play("dock" if purchased else "draw")
-
-
-func tick(dt: float) -> void:
-	if not flying:
-		return
-	sailed = minf(sailed + dt * .75, 1.)
-	var t := smoothstep(0., 1., sailed)
-	var p := sheet.along(before, t)
-	_g.desk.place(p, false)
-	_g.desk.face(sheet.along(before, minf(1., t + .02)) - sheet.along(before, maxf(0., t - .02)))
-	if sailed >= 1.:
-		_arrive()
-
-
-func _choose(i: int) -> void:
-	if page != "landing" or i < 0 or i >= stop.choices.size():
-		return
-	var old: int = state.step
-	var result: String = rules.choose(state, i)
-	if result.is_empty():
-		notice = stop.choices[i].reason
-	elif rules.done(state):
-		close(true)
-		return
-	elif old == state.step:
-		_arrive()
-		_g.sound.play("coin")
-		return
-	else:
-		notice = result
-		flying = true
-		before = sheet.stop
-		sailed = 0.
-		_g.sound.play("sail")
-	_refresh(true)
 
 
 # One optional piece of work per eligible landing. Puzzles use the local
@@ -161,10 +340,8 @@ func _answer(i: int) -> void:
 	if puzzle.labels[i] != puzzle.answer:
 		notice = puzzle.tip
 		return
-	notice = rules.pilot(state, puzzle.job)
-	stop = rules.current(state)
-	_g.sound.play("coin")
 	page = "landing"
+	_commit("work_" + puzzle.job)
 
 
 # Rebuild the player's own receipts, never future opportunities. History
@@ -173,22 +350,20 @@ func _ledger() -> void:
 	accounts.clear()
 	var sample := Canal.fresh(state.seed)
 	for entry in state.receipts:
-		var day: Dictionary = rules.current(sample)
-		var name: String = day.speaker
-		var line := ""
+		var quay: String = rules.places(sample)[sample.step]
+		var name: String = "船工"
 		var prev: int = sample.coins
 		if entry is int:
-			name += " · " + day.choices[entry].label
-			line = rules.choose(sample, entry)
+			var day: Dictionary = rules.current(sample)
+			name = day.speaker + " · " + day.choices[entry].label
 		elif entry is Array:
 			name = "集市"
-			line = rules.trade(sample, entry[0], entry[1])
-		else:
-			name = "船工"
-			line = rules.pilot(sample, entry)
+		elif entry.begins_with("~"):
+			name = Freight.ledger_name(entry.substr(1))
+		var line: String = rules.replay(sample, entry)
 		accounts.append(
 			{
-				"place": day.place,
+				"place": quay,
 				"who": name,
 				"text": line,
 				"change": sample.coins - prev,
@@ -200,16 +375,29 @@ func _ledger() -> void:
 	page = "book"
 
 
+func _quay(p: Vector2) -> int:
+	return sheet.quay_at(_g.desk.paper_at(p))
+
+
 func _release_chip(e: InputEvent) -> void:
 	if e is InputEventMouseMotion:
 		pointer = e.position
+		if holding == "helm":
+			var i := _quay(pointer)
+			if i >= 0 and i != dest:
+				_select(i)
 		_g.hud.queue_redraw()
 	elif e is InputEventMouseButton and not e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-		var id := holding
+		var id := ""
+		if holding == "helm":
+			if _quay(e.position) >= 0:
+				_select(_quay(e.position))
+		else:
+			id = Shop.drop_action(self, e.position)
 		holding = ""
 		grabbed = -1
-		if Face.drop(id, e.position):
-			action(id)
+		if id != "" and _commit(id):
+			Shop.deal(_g.hud, self, id, e.position)
 		else:
 			_refresh()
 	elif (
@@ -220,63 +408,157 @@ func _release_chip(e: InputEvent) -> void:
 
 
 func cancel_chip() -> void:
+	if holding == "helm":
+		_select(state.step % 10)
 	holding = ""
 	grabbed = -1
 	_refresh()
+
+
+func _back() -> void:
+	if page != "landing":
+		page = "landing"
+		_refresh()
+	elif dest >= 0:
+		_select(state.step % 10)
+	else:
+		close()
+
+
+func _fair() -> void:
+	if Fair.title(state).is_empty():
+		return
+	if not Fair.started(state):
+		_commit("fair_open", "draw")
+	page = "fair"
+	_refresh()
+
+
+func _panel(id: String) -> void:
+	if id == "ledger":
+		if page == "book":
+			page = "landing"
+		else:
+			_ledger()
+	elif state.step == 80:
+		if page == "landing" and id == "pay" and rules.dispatch(state, id) != "":
+			close(true)
+		elif id.begins_with("extra") and rules.dispatch(state, id) != "":
+			_arrive()
+		return
+	elif id == "patron" and charter and not bills[1].done:
+		page = "patron" if page != "patron" else "landing"
+	elif id == "charter" and page == "patron":
+		if _commit("charter"):
+			_select(state.step % 10)
+		return
+	elif id == "fair":
+		_fair()
+		return
+	elif id == "pilot" and rules.can_pilot(state):
+		_job()
+	elif id in ["deals", "market", "letter", "guide"]:
+		page = "landing" if page == id else id
+	else:
+		return
+	_g.sound.play("draw")
+	_refresh()
+
+
+func _pick(i: int) -> void:
+	if i < 0 or i > 2:
+		return
+	match page:
+		"work":
+			_answer(i)
+			_refresh()
+		"deals", "letter":
+			var id := ("deal" if page == "deals" else "letter") + str(i)
+			if _commit(id):
+				if page == "deals":
+					page = "landing"
+				_refresh()
+		"landing":
+			_order(i)
 
 
 func action(id: String) -> void:
 	if id == "menu":
 		_g.act("menu")
 		return
+	if flying:
+		if id in ["canal_skip", "back", "canal_close"]:
+			tick(5.)
+		return
 	if id in ["back", "canal_close"]:
-		if page != "landing":
-			page = "landing"
+		_back()
+	elif id == "detour" and page == "landing":
+		var turn := detour()
+		if turn:
+			_select(turn.quay)
+	elif id == "read_note":
+		_panel("letter")
+	elif id.begins_with("goto"):
+		_select(int(id.substr(4)))
+	elif id.begins_with("pick") or id.begins_with("bill"):
+		_pick(int(id[-1]))
+	elif id == "sail" and page == "landing":
+		_sail()
+	elif id.begins_with("fair_") and page == "fair":
+		if FairFace.stage(self, id):
+			_g.sound.play("click")
 			_refresh()
 		else:
-			close()
-		return
-	if flying:
-		if id == "canal_skip":
-			tick(2.)
-		return
-	if id == "ledger":
-		if page == "book":
-			page = "landing"
-		else:
-			_ledger()
-		_g.sound.play("draw")
-		_refresh()
-		return
-	if page == "book" and id in ["older", "newer"]:
+			_commit(id, "card")
+	elif page == "book" and id in ["older", "newer"]:
 		leaf = clampi(
 			leaf + (1 if id == "older" else -1), 0, maxi(0, ceili(accounts.size() / 6.) - 1)
 		)
 		_refresh()
-		return
-	if id.begins_with("pick"):
-		var i := int(id[-1])
-		if page == "work":
-			_answer(i)
-			_refresh(true)
-		elif page == "landing":
-			_choose(i)
-		return
-	if id == "market" and state.step < Canal.LEGS:
-		page = "landing" if page == "market" else "market"
-		_g.sound.play("draw")
-	elif id == "pilot" and page == "landing" and rules.can_pilot(state):
-		_job()
-	elif page == "market" and (id.begins_with("buy") or id.begins_with("sell")):
-		var delta := 1 if id.begins_with("buy") else -1
-		var result: String = rules.trade(state, Canal.GOODS[int(id[-1])], delta)
-		if not result.is_empty():
-			notice = result
-			stop = rules.current(state)
-			_g.sound.play("coin")
-			_refresh(true)
-			return
-	_refresh()
+	elif (
+		page == "market"
+		and (id.begins_with("buy") or id.begins_with("sell") or id.begins_with("fulfil"))
+	):
+		if _commit(id):
+			Shop.deal(_g.hud, self, id)
+	else:
+		_panel(id)
+
+
+func _key(code: Key) -> void:
+	match code:
+		KEY_ESCAPE, KEY_C:
+			action("back")
+		KEY_J:
+			action("ledger")
+		KEY_LEFT, KEY_RIGHT:
+			if page == "book":
+				action("older" if code == KEY_LEFT else "newer")
+			elif page == "landing" and state.step < 80 and not flying:
+				var next := posmod(
+					(dest if dest >= 0 else state.step % 10) + (1 if code == KEY_RIGHT else -1), 11
+				)
+				_select(next)
+		KEY_E:
+			action("market")
+		KEY_R:
+			action("pilot")
+		KEY_G:
+			action("goto10")
+		KEY_T:
+			action("fair")
+		KEY_B:
+			action("patron")
+		KEY_D:
+			action("deals")
+		KEY_L:
+			action("letter")
+		KEY_H:
+			action("guide")
+		KEY_ENTER, KEY_SPACE:
+			action("canal_skip" if flying else ("pay" if state.step == 80 else "sail"))
+		KEY_1, KEY_2, KEY_3:
+			action("pick%d" % (code - KEY_1))
 
 
 func input(e: InputEvent) -> void:
@@ -284,31 +566,31 @@ func input(e: InputEvent) -> void:
 		_release_chip(e)
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
-		match e.keycode:
-			KEY_ESCAPE, KEY_C:
-				action("back")
-			KEY_J:
-				action("ledger")
-			KEY_LEFT:
-				action("older")
-			KEY_RIGHT:
-				action("newer")
-			KEY_E:
-				action("market")
-			KEY_R:
-				action("pilot")
-			KEY_SPACE:
-				action("canal_skip")
-			KEY_1, KEY_2, KEY_3:
-				action("pick%d" % (e.keycode - KEY_1))
+		_key(e.keycode)
 	elif e is InputEventMouseMotion:
 		_g.hud.point(e.position)
+		var i := -1
+		if page == "landing" and not flying and state.step < 80 and _g.hud.hover == "":
+			i = _quay(e.position)
+		if i != mouse_quay:
+			mouse_quay = i
+			_g.hud.queue_redraw()
+		if mouse_quay >= 0:
+			Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND)
 	elif e is InputEventMouseButton and e.pressed and not e.double_click:
 		if e.button_index == MOUSE_BUTTON_RIGHT:
 			action("back")
 		elif e.button_index == MOUSE_BUTTON_LEFT:
-			if page == "market" and Face.pick(self, e.position):
+			if page == "market" and Shop.pick(self, e.position):
 				pointer = e.position
 				_refresh()
 				return
-			action(_g.hud.hit(e.position))
+			var key: String = _g.hud.hit(e.position)
+			if key == "" and page == "landing" and state.step < 80 and not flying:
+				var i := _quay(e.position)
+				if i == state.step % 10:
+					holding = "helm"
+				elif i >= 0:
+					_select(i)
+			else:
+				action(key)

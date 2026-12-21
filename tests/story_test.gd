@@ -147,7 +147,7 @@ func _inland() -> void:
 		_check(story.inland() and story.conversation(0, voyage).size() == 3, "river lesson")
 		story.briefed = true
 		story.river += 1
-	_check(story.conversation(1, voyage)[2] == "接第一单" and story.ship == 0, "skiff at the lock")
+	_check(story.conversation(1, voyage)[2] == "摊开河图" and story.ship == 0, "skiff at the lock")
 	var canal := Canal.new()
 	story.trading = true
 	story.canal = Canal.fresh(run_seed)

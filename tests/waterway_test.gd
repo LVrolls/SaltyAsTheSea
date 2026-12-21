@@ -71,6 +71,9 @@ func run():
 	g = Table.instantiate()
 	g.save = Save.new(path)
 	g.story.river = 3
+	# The private voyage generator sets the market seed. This captain
+	# encounters all three commissions with more than one supplier.
+	g.v._rng.seed = 7187
 	root.add_child(g)
 	await process_frame
 	g.act("river")
@@ -79,127 +82,174 @@ func run():
 		print("Campaign not opened. ", g.modal)
 		quit(1)
 		return
-	# Grabbing a tile is reversible, releasing over the destination trades once.
-	key(KEY_E)
-	var cheapest: Dictionary
-	for item in g.canal.market(g.story.canal):
-		if item.can_buy and (not cheapest or item.buy < cheapest.buy):
-			cheapest = item
-	var source := Vector2(206 + 257 * g.canal.GOODS.find(cheapest.good), 438)
-	var hold := Vector2(803, 61)
-	var snapshot: Dictionary = g.story.canal.duplicate(true)
-	drag(source, Vector2(98, 611), MOUSE_BUTTON_LEFT)
-	check(snapshot == g.story.canal, "drop outside cancels")
-	drag(source, hold, MOUSE_BUTTON_LEFT)
-	check(g.story.canal.cargo[cheapest.good] == 1, "load a commodity with the mouse")
-	drag(hold, source, MOUSE_BUTTON_LEFT)
-	check(
-		(
-			g.canal.used(g.story.canal) == 0
-			and g.story.canal.coins == 8 - cheapest.buy + cheapest.sell
-		),
-		"sell at local price"
-	)
-	key(KEY_E)
-	var jobs = 0
-	for step in 80:
-		var run = g.river_run
-		var s = run.state
-		check(step == s.step and s.step == run.stop.index, "step %d" % step)
-		check(g.save_warning == "", "save ok step %d" % step)
-		if g.canal.can_pilot(s):
-			key(KEY_R)
-			if run.page == "work":
-				jobs += 1
-				var good = run.puzzle.labels.find(run.puzzle.answer)
-				check(
-					good >= 0 and run.puzzle.labels.count(run.puzzle.answer) == 1,
-					"one correct option"
-				)
-				var copy_before = s.duplicate(true)
-				key(KEY_1 + ((good + 1) % 3))
-				check(s == copy_before and run.page == "work", "wrong answer leaves puzzle")
-				key(KEY_1 + good)
-				check(run.page == "landing" and not g.canal.can_pilot(s), "task paid once")
-				check(run.stop == g.canal.current(s), "fresh after pilot")
-		key(KEY_E)
-		check(run.page == "market", "market key")
-		# Save contracted salt and rice. Else follow best positive public spread.
-		if step > 5:
-			var quotes = g.canal.market(s)
-			for i in 5:
-				var row = quotes[i]
-				if row.can_sell and row.sell >= row.next:
-					for j in row.count:
-						g.act("sell%d" % i)
-			for purchase in 2:
-				var k = -1
-				var delta = 0
-				quotes = g.canal.market(s)
-				for i in 5:
-					if quotes[i].can_buy and quotes[i].next - quotes[i].buy > delta:
-						k = i
-						delta = quotes[i].next - quotes[i].buy
-				if k < 0:
-					break
-				g.act("buy%d" % k)
-		key(KEY_E)
-		check(run.page == "landing" and run.stop == g.canal.current(s), "updated after market")
-		var valid = []
-		for i in run.stop.choices.size():
-			var a = run.stop.choices[i]
-			if a.available:
-				valid.append(i)
-			else:
-				var old = s.duplicate(true)
-				key(KEY_1 + i)
-				check(s == old, "invalid option untouched")
-		if valid.is_empty():
-			print("stopped at ", step)
-			quit(1)
-			return
-		var pick = [0, 0, 2, 0, 1, 1][step] if step < 6 else valid[(step * 7 + 1) % valid.size()]
-		key(KEY_1 + pick)
-		check(run.flying, "sails after action")
-		check(s.step == step + 1 and s.step == run.stop.index + 1, "moves one")
-		# Other letters during motion cannot trigger fresh decision or job.
-		key(KEY_1)
-		key(KEY_R)
-		key(KEY_E)
-		check(run.flying and run.page == "landing" and s.step == step + 1, "debounced")
-		if step in [3, 20, 65]:
-			await reload()
-		else:
-			key(KEY_SPACE)
-		if step == 19:
-			var before = g.story.canal.duplicate(true)
-			key(KEY_J)
-			check(
-				run.page == "book" and run.accounts.size() == before.receipts.size(),
-				"all trades and agreements logged"
-			)
-			key(KEY_LEFT)
-			check(run.leaf == 1, "turn ledger")
-			key(KEY_J)
-			check(g.story.canal == before, "reading accounts preserves capital")
-		if step in [5, 33, 49]:
-			var copy = g.story.canal.duplicate(true)
+	_opening()
+	# The checkpoint is written on departure. Restart before the boat lands.
+	await reload()
+	var r = g.river_run
+	check(not r.flying and r.state.step == 1 and r.sheet.stop == 1, "resume at the right quay")
+	check(r.state.cargo["盐"] == 2 and r.state.river.clock == 1, "cargo and time survive")
+	_tow()
+	for leaf in 8:
+		check(r.state.river.leaf == leaf and r.bills.size() == 2, "sheet %d" % leaf)
+		if fails:
+			break
+		for i in 2:
+			_deliver(i)
+			check(r.state.river.orders == leaf * 2 + i + 1, "one order paid")
+			if fails:
+				break
+		if fails:
+			break
+		if leaf == 0:
+			_ledger()
+		if leaf == 3:
+			var prior: Dictionary = r.state.duplicate(true)
 			key(KEY_ESCAPE)
 			check(g.modal == "" and g.story.inland(), "escape to desk")
 			key(KEY_C)
-			check(g.modal == "canal" and g.story.canal == copy, "precise resume")
-	for i in 8:
-		if g.modal != "canal":
-			break
-		key(KEY_1)
-	check(g.story.ship == 1 and g.modal == "" and not g.story.inland(), "ship delivered")
-	check(jobs == 24, "all 24 pilot jobs")
-	await at_sea()
+			check(g.modal == "canal" and r.state == prior, "precise resume")
+		key(KEY_G)
+		check(r.dest == 10 and r.route.allowed, "select outlet")
+		_sail()
+		check(r.state.step == (leaf + 1) * 10, "pass lock %d" % leaf)
+		check(g.save_warning == "" and r.state.river.fees == 0, "punctual passage saved")
+	var s: Dictionary = r.state
+	check(s.river.orders == 16 and g.canal.ready(s), "sixteen deliveries fund the ship")
+	if g.canal.ready(s):
+		var change: int = g.canal.capital(s) - g.canal.PRICE
+		key(KEY_ENTER)
+		check(s.paid and s.coins == change, "settle the posted price")
+		check(g.story.ship == 1 and g.modal == "" and not g.story.inland(), "ship delivered")
+		if g.story.ship == 1:
+			await at_sea()
 	g.queue_free()
 	await process_frame
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	print("Waterway: %d checks, %d failed" % [checks, fails])
 	quit(int(fails > 0))
+
+
+func _opening():
+	var r = g.river_run
+	var s: Dictionary = r.state
+	var prior := s.duplicate(true)
+	key(KEY_L)
+	check(r.page == "letter" and 1 in r.letter.targets, "letter names a reachable correspondent")
+	key(KEY_ESCAPE)
+	check(r.page == "landing" and s == prior, "reading does not commit a choice")
+	key(KEY_T)
+	check(r.page == "fair" and r.Fair.started(s), "open packing table")
+	key(KEY_ESCAPE)
+	prior = s.duplicate(true)
+	key(KEY_T)
+	check(r.page == "fair" and s == prior, "same deal after reopening")
+	key(KEY_ESCAPE)
+	key(KEY_E)
+	check(r.page == "market", "market key")
+	var salt := Vector2(1008, 316)
+	var hold := Vector2(803, 61)
+	var quote: Dictionary = r.Market.market(s)[3]
+	drag(salt, Vector2(98, 611), MOUSE_BUTTON_LEFT)
+	check(prior == s and r.holding == "", "drop outside cancels")
+	drag(salt, hold, MOUSE_BUTTON_LEFT)
+	check(s.cargo["盐"] == 1 and s.coins == prior.coins - quote.buy, "buy one bag")
+	drag(hold, salt, MOUSE_BUTTON_LEFT)
+	check(g.canal.used(s) == 0 and s.coins == prior.coins - quote.buy + quote.sell, "sell one bag")
+	drag(salt, hold, MOUSE_BUTTON_LEFT)
+	key(KEY_E)
+	key(KEY_1)
+	check(s.cargo["盐"] == 2 and r.bills[0].missing.is_empty(), "load only the missing bag")
+	# Pick a real map node instead of accepting the direct delivery route.
+	var boat: Vector2 = g.desk.screen_for(r.sheet.nodes[0])
+	var quay: Vector2 = g.desk.screen_for(r.sheet.nodes[1])
+	prior = s.duplicate(true)
+	drag(boat, quay, MOUSE_BUTTON_LEFT)
+	check(r.dest == 1 and r.express == -1 and r.holding == "", "drag to the first fork")
+	check(r.sheet.next == 1 and s == prior, "drawing a route is free")
+	key(KEY_SPACE)
+	check(r.flying and s.step == 1, "departure commits destination")
+	prior = s.duplicate(true)
+	for code in [KEY_1, KEY_R, KEY_E, KEY_T, KEY_L, KEY_J, KEY_G]:
+		key(code)
+	mouse(boat, MOUSE_BUTTON_LEFT, true)
+	mouse(boat, MOUSE_BUTTON_LEFT, false)
+	check(r.flying and r.page == "landing" and r.dest == 1 and s == prior, "locked in transit")
+
+
+func _tow():
+	var r = g.river_run
+	key(KEY_R)
+	check(r.page == "work", "pilot at first fork")
+	if r.page != "work":
+		return
+	var solution: int = r.puzzle.labels.find(r.puzzle.answer)
+	check(solution >= 0 and r.puzzle.labels.count(r.puzzle.answer) == 1, "one correct answer")
+	var prior: Dictionary = r.state.duplicate(true)
+	key(KEY_1 + ((solution + 1) % 3))
+	check(r.page == "work" and r.state == prior, "retry without a charge")
+	key(KEY_1 + solution)
+	check(r.page == "landing" and not g.canal.can_pilot(r.state), "tow paid once")
+
+
+func _sail():
+	var r = g.river_run
+	var target: int = r.dest
+	var step: int = r.state.river.leaf * 10 + target
+	key(KEY_SPACE)
+	check(r.flying and r.state.step == step, "set off for %d" % step)
+	key(KEY_SPACE)
+	check(not r.flying and r.stop.index == step and r.dest == -1, "land at %d" % step)
+
+
+func _deliver(i: int):
+	var r = g.river_run
+	var s: Dictionary = r.state
+	var order: Dictionary = r.bills[i]
+	# Each supplier may require one selection and one purchase. Loading
+	# the last lot may also preview the destination, without setting sail.
+	for attempt in range(order.sources.size() * 2 + 2):
+		if r.bills[i].done:
+			break
+		var before: int = s.receipts.size()
+		key(KEY_1 + i)
+		if r.dest >= 0:
+			if r.bills[i].missing.is_empty():
+				check(r.express == i and r.dest == order.to, "preview " + order.title)
+				var packed := s.duplicate(true)
+				key(KEY_1 + i)
+				check(
+					not r.flying and r.dest == order.to and s == packed,
+					"repeat selection preserves cargo"
+				)
+			else:
+				check(r.dest in order.sources, "go to a supplier for " + order.title)
+			_sail()
+		check(s.receipts.size() > before, "purchase, sail or hand over " + order.title)
+		if fails:
+			return
+	check(r.bills[i].done and s.river.clock <= order.time, "on time: " + order.title)
+	check(g.canal.used(s) == 0 and s.receipts.back() == "~fulfil%d" % i, "whole order delivered")
+
+
+func _ledger():
+	var r = g.river_run
+	var prior: Dictionary = r.state.duplicate(true)
+	key(KEY_J)
+	check(r.page == "book" and r.accounts.size() == prior.receipts.size(), "all receipts logged")
+	check(
+		(
+			not r.accounts.is_empty()
+			and r.accounts[0].change == r.bills[1].pay
+			and r.accounts[0].money == prior.coins
+		),
+		"posted pay"
+	)
+	key(KEY_LEFT)
+	check(r.leaf == 1, "older entries")
+	key(KEY_RIGHT)
+	check(r.leaf == 0, "newer entries")
+	key(KEY_J)
+	check(r.page == "landing" and r.state == prior, "ledger leaves cargo and capital intact")
 
 
 func at_sea():
@@ -212,7 +262,9 @@ func at_sea():
 	check(ports >= 90, "supply network")
 	key(KEY_C)
 	check(g.modal == "canal" and g.story.canal.step == 0, "return to canal")
-	key(KEY_1)
+	g.act("goto1")
+	key(KEY_SPACE)
+	key(KEY_SPACE)
 	key(KEY_ESCAPE)
 	check(
 		g.story.ship == 1 and g.v.coins == paid and not g.story.inland(),

@@ -2,6 +2,8 @@ extends RefCounted
 ## One optional pilot job at each of the three working stops on a chart leaf.
 ## Read only the public sheet, ledger and quotes. Canal.pilot pays the reward.
 const Canal = preload("res://game/canal.gd")
+const Water = preload("res://game/waterways.gd")
+const Market = preload("res://game/canal_market.gd")
 
 
 static func build(rules, state: Dictionary, sheet) -> Dictionary:
@@ -10,17 +12,20 @@ static func build(rules, state: Dictionary, sheet) -> Dictionary:
 		return {}
 	var good: String = rules.pilot_good(state)
 	var title := ""
-	var task: Array
+	var task := _river_task(state, sheet) if state.has("river") else []
 	match job:
 		"tow":
 			title = "牵缆  ·  %d 文" % rules.pilot_amount(state, job)
-			task = _tow(state.step, sheet)
+			if task.is_empty():
+				task = _tow(state.step, sheet)
 		"sound":
 			title = "试水  ·  信义 +%d" % rules.pilot_amount(state, job)
-			task = _sound(state.step, sheet)
+			if task.is_empty():
+				task = _sound(state.step, sheet)
 		"fish":
 			title = "捞货  ·  " + good + "一件"
-			task = _fish(rules, state, sheet, good)
+			if task.is_empty():
+				task = _fish(rules, state, sheet, good)
 	if task.is_empty():
 		return {}
 	# A task contains a question, its answer, two distractors and a retry hint.
@@ -36,6 +41,76 @@ static func build(rules, state: Dictionary, sheet) -> Dictionary:
 		"job": job,
 		"tip": task[4],
 	}
+
+
+# The old pilot's directions referred to one-way arrows, a bridge and the
+# previous stop. The open river can be sailed in either direction. Questions
+# refer to visible forks instead and don't assume the player has picked a route.
+static func _river_task(state: Dictionary, sheet) -> Array:
+	var names: Array = sheet.names
+	var task := []
+	match state.step:
+		1:
+			var forks := [0, 2, 3]
+			forks.sort_custom(func(a, b): return sheet.nodes[a].y < sheet.nodes[b].y)
+			task = [
+				"葛嫂把缆绳扔给你。银鱼汊连着三个码头，牵鱼船去图上最靠北的那个。在哪儿解缆？",
+				names[forks[0]],
+				names[forks[1]],
+				names[forks[2]],
+				"看从银鱼汊伸出的三条汊，比比哪块圆牌最高。"
+			]
+		14:
+			task = [
+				"瓷船从碗儿市往右试水。右手两条汊里，有一条只需一刻就能靠岸。哪儿的水深记在头一页？",
+				names[15],
+				names[18],
+				names[19],
+				"从碗儿市往右看，找只画了一个白点的那条汊。"
+			]
+		21:
+			task = [
+				"桑阴渡的缆绳要晾两刻。六婆让你挂在船头，挑一条不用转汊、正好到岸就干的水路。往哪儿牵？",
+				names[20],
+				names[22],
+				names[23],
+				"一个白点算一刻。找一条连着桑阴渡、有两个白点的汊。"
+			]
+		28:
+			var south: bool = sheet.nodes[9].y > sheet.nodes[8].y
+			task = [
+				"图纸上方是北。从双喜街把船头对准蓝篷口，浮箱贴着右舷漂过来。该往哪边抛钩？",
+				"西边" if south else "东边",
+				"东边" if south else "西边",
+				"正南边",
+				"指尖从双喜街指向蓝篷口，想想船头朝哪儿，右手又在哪边。"
+			]
+		41:
+			task = [
+				"水衣坊的戏服没晾干。班主要你牵着船慢慢走，在连着水衣坊的三条汊里挑最费时的那条。去哪儿？",
+				names[44],
+				names[42],
+				names[40],
+				"从水衣坊起数。哪一段河道上的白点最多？"
+			]
+		51:
+			var bells := Water.cost(5, 1, 5) + Water.cost(5, 5, 0)
+			task = [
+				"从车轴坊牵船去青砖闸，交完缆绳再回淋卤棚。两程都走最快的水路，光行船要几刻？",
+				"%d 刻" % bells,
+				"%d 刻" % (bells - 1),
+				"%d 刻" % (bells + 1),
+				"往青砖闸先过蟹爪沙。回淋卤棚还要再数一趟。"
+			]
+		68:
+			task = [
+				"倒流汊涨潮，一只浮箱漂上了只画一个白点的河汊。派人到那条汊的另一头拦住它，去哪儿？",
+				names[69],
+				names[65],
+				names[67],
+				"沿倒流汊伸出去的两条水路数白点。只要一刻的那条。"
+			]
+	return task
 
 
 static func _tow(step: int, sheet) -> Array:
@@ -174,7 +249,7 @@ static func _sound(step: int, sheet) -> Array:
 			]
 		74:
 			task = [
-				"阿澜让你给暗沙定个位置。暗沙在灯塔正西，又在浮标正北。图上北朝上。两道线怎么画，才交在暗沙上？",
+				"阿澜让你给暗沙定个位置。暗沙在灯塔正西，又在浮标正北。图纸上方是北。两道线怎么画，才交在暗沙上？",
 				"塔往左，标往上",
 				"塔往右，标往上",
 				"塔往左，标往下",
@@ -198,11 +273,20 @@ static func _fish(rules, state: Dictionary, sheet, good: String) -> Array:
 				"空圆圈就是空舱，刚捞的箱子得占掉一个。"
 			]
 		18:
-			var row: Dictionary = rules.market(state)[Canal.GOODS.find(good)]
+			var i := Canal.GOODS.find(good)
+			var here: int
+			var there: int
+			if state.has("river"):
+				here = Market.market(state, 8)[i].sell
+				there = Market.market(state, 9)[i].sell
+			else:
+				var row: Dictionary = rules.market(state)[i]
+				here = row.sell
+				there = row.next
 			var options := ["在穿针口卖", "到圆桌洲卖", "两处一样"]
-			var best := 2 if row.sell == row.next else (0 if row.sell > row.next else 1)
+			var best := 2 if here == there else (0 if here > there else 1)
 			task = [
-				"一箱%s，穿针口的集市收%d文，圆桌洲收%d文。只看这两处的收价，在哪儿出手更划算？" % [good, row.sell, row.next],
+				"一箱%s，穿针口的集市收%d文，圆桌洲收%d文。只看这两处的收价，在哪儿出手更划算？" % [good, here, there],
 				options[best],
 				options[(best + 1) % 3],
 				options[(best + 2) % 3],
@@ -227,13 +311,20 @@ static func _fish(rules, state: Dictionary, sheet, good: String) -> Array:
 				"从船资这一栏起算，只添一件余货的折价。"
 			]
 		48:
-			var left: int = rules.market(state)[0].stock
+			var left := 0
+			var options := 3
+			if state.has("river"):
+				for row in Market.market(state):
+					left += row.stock
+				options = Canal.CAPACITY
+			else:
+				left = rules.market(state)[0].stock
 			var fits := mini(left, room - 1)
 			task = [
 				"快脚铺今天还肯卖你%d件货，舱里空着%d格。捞起一箱%s不占买货的名额。先不管钱，也不卸货，捞完最多还能买几件装进舱？" % [left, room, good],
 				"%d 件" % fits,
-				"%d 件" % ((fits + 1) % 3),
-				"%d 件" % ((fits + 2) % 3),
+				"%d 件" % ((fits + 1) % options),
+				"%d 件" % ((fits + 2) % options),
 				"空舱先扣一格，再和铺子肯卖的件数比，取小的。"
 			]
 		58:
@@ -256,11 +347,26 @@ static func _fish(rules, state: Dictionary, sheet, good: String) -> Array:
 			var balance: int = rules.capital(state) + Canal.SALVAGE - Canal.PRICE
 			var receipt := "还差%d文船款" % -balance if balance < 0 else "扣掉船款剩%d文" % balance
 			var silver := mini(3, floori(float(maxi(0, balance)) / Canal.SILVER))
+			var prompt := (
+				"捞到这箱%s，按眼下的账，%s。余钱每满%d文换一枚出海银币，最多三枚。阿澜该备几枚？" % [good, receipt, Canal.SILVER]
+			)
+			var tip := "不满一整份的零钱先放下，满三枚就停。"
+			if state.has("river"):
+				var landed := state.duplicate()
+				landed.cargo = state.cargo.duplicate()
+				landed.cargo[good] += 1
+				silver = rules.projected_bonus(landed) if balance >= 0 else 0
+				var first := "头趟买下另奖一枚" if state.river.extra == 0 else "回运没有头趟奖"
+				prompt = (
+					"捞起这箱%s，%s。买船才能领银币，余钱每满%d文换一枚，%s，最多三枚。按这笔账能领几枚？"
+					% [good, receipt, Canal.SILVER, first]
+				)
+				tip = "船款不够先不领。够了再数余钱，头趟买下才有奖。"
 			task = [
-				"捞到这箱%s，按眼下的账，%s。余钱每满%d文换一枚出海银币，最多三枚。阿澜该备几枚？" % [good, receipt, Canal.SILVER],
+				prompt,
 				"%d 枚" % silver,
 				"%d 枚" % ((silver + 1) % 4),
 				"%d 枚" % ((silver + 2) % 4),
-				"不满一整份的零钱先放下，满三枚就停。"
+				tip
 			]
 	return task
