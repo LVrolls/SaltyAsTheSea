@@ -391,3 +391,17 @@ func _roll(region: Dictionary) -> String:
 	if chance < 0.23:
 		return "ruin"
 	return "calm"
+
+
+## A snag in the lead line may give away a wreck, never the navigator's fix.
+func wreck_here() -> int:
+	const Sites = preload("res://game/wrecks.gd").SITES
+	for i in Sites.size():
+		if _position.distance_to(Sites[i]) <= .87:
+			return i
+	return -1
+
+
+func wreck_hint(i: int) -> String:
+	var delta: Vector2 = preload("res://game/wrecks.gd").SITES[i] - _position
+	return "断桅" + _range_hint(delta, false) + "。" if delta.length() <= 1.65 else ""

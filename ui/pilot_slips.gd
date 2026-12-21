@@ -8,6 +8,8 @@ const TINT := [Color("913c25"), Color("126562"), Color("364371")]
 const DARK := Color("162e31")
 const SEPIA := Color("80512e")
 const LINE := Color("ae8048")
+const TWIN := 1
+const OTHER := "灯塔港"
 var ticket := {}
 var page := 0
 var tab := 0
@@ -34,15 +36,33 @@ func turn(r, id: String) -> void:
 		page -= 1
 	elif id == "pilot_next" and tab == 2 and (page + 1) * 3 < index.size():
 		page += 1
-	elif id == "pilot_origin" and ticket and tab == 0:
-		var position := _origin(r)
+	elif id in ["pilot_origin", "pilot_other"] and ticket and tab == 0:
+		if id == "pilot_other" and ticket.get("wreck") != TWIN:
+			return
+		var port: String = ticket.from if id == "pilot_origin" else OTHER
+		var position := _origin(r, port)
 		if not position.is_finite():
 			return
 		r._start_at(position)
-		r.reply = "从「%s」起量。" % ticket.from
-	elif id == "pilot_home" and not ticket and tab == 0 and r._sheet.contains(Vector2.ZERO):
+		r.reply = "从「%s」起量。" % port
+	elif (
+		id == "pilot_home"
+		and (not ticket or ticket.get("wreck") == TWIN)
+		and tab == 0
+		and r._sheet.contains(Vector2.ZERO)
+	):
 		r._start_at(Vector2.ZERO)
 		r.reply = "从白帆港起。按口述选尺长，再点罗盘方位。"
+		if ticket.get("wreck") == TWIN:
+			r.reply = "从白帆港量到拾贝滩，再点「以 B 试圆」。"
+	elif id == "pilot_try" and ticket.get("wreck") == TWIN and tab == 0:
+		r.try_circle()
+	elif id == "pilot_pick" and ticket.get("wreck") == TWIN and tab == 0 and r.dividers.size() == 2:
+		r._start_at(r.dividers.back())
+		r.reply = "在纸上点出你选的交点 B，再给它写题注。"
+	elif id == "pilot_wipe" and ticket.get("wreck") == TWIN and tab == 0:
+		r.dividers.clear()
+		r.reset()
 	elif tab == 2 and id in ["pilot_mark0", "pilot_mark1", "pilot_mark2"]:
 		var row := page * 3 + int(id[-1])
 		if row >= index.size():
@@ -50,7 +70,7 @@ func turn(r, id: String) -> void:
 		var note := index[row]
 		r._start_at(note.pos)
 		r.reply = "从「%s」起。以你落笔的位置为准。" % str(note.name).left(12)
-		if r._g.v.phase == "sailing":
+		if ticket.has("wreck") or r._g.v.phase == "sailing":
 			tab = 0 if ticket else 1
 	else:
 		return
@@ -102,22 +122,77 @@ func _watch(h) -> void:
 	h._type(1226, 804, "从「题注」起量时，记得反推方位。", 17, SEPIA, 290, 1, true)
 
 
-func _origin(r) -> Vector2:
-	if ticket.from == "白帆港" and r._sheet.contains(Vector2.ZERO):
+func _origin(r, port: String) -> Vector2:
+	if port == "白帆港" and r._sheet.contains(Vector2.ZERO):
 		return Vector2.ZERO
-	var guesses := index.filter(func(mark): return mark.name == ticket.from)
+	var guesses := index.filter(func(mark): return mark.name == port)
 	return guesses[0].pos if guesses.size() == 1 else Vector2.INF
 
 
+func _dividers(h, r) -> void:
+	var first := _origin(r, ticket.from).is_finite()
+	var second := _origin(r, OTHER).is_finite()
+	var n: int = r.dividers.size()
+	var point: Vector2 = r.b if r.locked() else r.a
+	var cue := "在图上点圆心，或从题注起量。\n试圆随量尺一同收起。"
+	var apart: bool = r.rings_apart()
+	if n == 2:
+		cue = "选好交点就给 B 写题注。\n收尺后只留下你的笔迹。"
+		if apart:
+			cue = "两道试圆没有交点。\n擦去试圆，再核对圆心。"
+	elif not first and not second:
+		cue = "从白帆港向东 3 海里到拾贝滩，\n再向东 3 海里到灯塔港。"
+	elif n == 1:
+		cue = "换个圆心，再试一次。\n试圆随量尺一同收起。"
+	h._wrap(1227, 665, cue, 18, SEPIA, 287)
+	if n == 2:
+		var at := Vector2(1257, 728)
+		for i in 2:
+			h.draw_circle(at + Vector2(i * 21, 0), 18, TINT[i], false, 2., true)
+		h._type(1310, 735, "两圆半径各 2.5 海里", 19, DARK, 205, 0, true)
+	elif not first and not second and r._sheet.contains(Vector2.ZERO):
+		h._button("pilot_home", Rect2(1224, 705, 292, 44), "从白帆港起", true, "paper", 18)
+	else:
+		h._button(
+			"pilot_origin", Rect2(1224, 705, 142, 44), "从%s起" % ticket.from, first, "paper", 17
+		)
+		h._button("pilot_other", Rect2(1374, 705, 142, 44), "从%s起" % OTHER, second, "paper", 17)
+	if n == 2:
+		h._button("pilot_pick", Rect2(1224, 758, 192, 54), "重选交点", not apart, "chosen", 19)
+	else:
+		var label := "以 %s 试圆 · 2.5 海里" % ("B" if r.locked() else "A")
+		h._button(
+			"pilot_try",
+			Rect2(1224, 758, 192, 54),
+			label,
+			point.is_finite() and point not in r.dividers,
+			"chosen",
+			17
+		)
+	h._button("pilot_wipe", Rect2(1424, 758, 92, 54), "擦去", n > 0, "paper", 18)
+
+
 func _directions(h, r) -> void:
+	if ticket.get("wreck") == TWIN:
+		h._wrap(1228, 594, ticket.line, 20, DARK, 285)
+		h._line(1227, 638, 285, LINE)
+		_dividers(h, r)
+		return
 	h._wrap(1228, 600, ticket.line, 20, DARK, 285)
 	h._line(1227, 674, 285, LINE)
-	var origin := _origin(r)
+	var origin := _origin(r, ticket.from)
 	var cue := "从你写的港名起量。量到哪儿，就在哪儿写下地名。"
 	if not origin.is_finite():
 		cue = "自己点起点，或翻到「题注」选一个记号。"
 	elif ticket.from == "白帆港":
 		cue = "先选起点。量出大致去处，再给 B 写题注。"
+	if ticket.has("wreck"):
+		if not r.a.is_finite() and not origin.is_finite():
+			cue = "点图上的%s，或翻到「题注」选起点。" % ticket.from
+		elif ticket.wreck in [0, 2, 4]:
+			cue = "转向时点「从 B 接量」。量完两段，再给 B 写题注。"
+		else:
+			cue = "先定尺长，再点罗盘定向。给 B 写题注，记下沉船。"
 	h._wrap(1228, 703, cue, 17, SEPIA, 286)
 	h._button(
 		"pilot_origin",
@@ -130,13 +205,16 @@ func _directions(h, r) -> void:
 
 
 func draw(h, r) -> void:
+	var first := "口信" if ticket else LABELS[0]
+	if ticket.has("wreck"):
+		first = "手记"
 	for i in 3:
 		var active := i == tab
 		var rect := Rect2(1209 + i * 109, 435 if active else 443, 103, 56)
 		h._tab(
 			TABS[i],
 			rect,
-			"口信" if i == 0 and ticket else LABELS[i],
+			first if i == 0 else LABELS[i],
 			TINT[i] if active else TINT[i].darkened(.42),
 			21
 		)
@@ -144,6 +222,8 @@ func draw(h, r) -> void:
 			h._line(int(rect.position.x + 29), 478, 45, Color("ffcc71"))
 	h._slip(Rect2(1201, 486, 339, 350))
 	var title := ["船工的口信" if ticket else "阿澜的口述", "瞭望记录", "本页题注"][tab] as String
+	if tab == 0 and ticket.has("wreck"):
+		title = "沉船 · " + ticket.to
 	h._type(1228, 541, title, 24, TINT[tab], 220, 0, true)
 	h._line(1225, 562, 285, LINE)
 	Seal.draw(h, Vector2(1484, 529), tab)

@@ -4,6 +4,7 @@ const Atlas = preload("res://game/atlas.gd")
 const Canal = preload("res://game/canal.gd")
 const Archipelago = preload("res://game/archipelago.gd")
 const Pilotage = preload("res://game/pilotage.gd")
+const Wrecks = preload("res://game/wrecks.gd")
 const STOPS := ["芦灯渔村", "柳堤", "旧水闸", "白帆港"]
 const HULLS := ["芦叶舟", "归燕号", "观潮号"]
 const MILES := [0., 2.5, 3.25]
@@ -16,6 +17,7 @@ const LESSONS := [
 	["归燕号待售", "归燕号，三百文。先搭我的船回村吧。借你八文钱，捎两包盐去鱼鲞街，头一趟就有得赚。", "摊开河图"]
 ]
 
+var salvage := Wrecks.empty()
 var canal: Dictionary = {}
 var islands: Dictionary = {}
 var trading := false
@@ -187,6 +189,7 @@ func _curator() -> Array:
 func pack() -> Dictionary:
 	return {
 		"river": river,
+		"salvage": salvage.duplicate(true),
 		"canal": canal,
 		"islands": islands,
 		"trading": trading,
@@ -238,7 +241,7 @@ static func _valid_travel(p: Dictionary) -> bool:
 
 
 static func valid(p: Dictionary) -> bool:
-	if not _valid_travel(p):
+	if not _valid_travel(p) or (p.has("salvage") and not Wrecks.valid(p.salvage)):
 		return false
 	for key in ["briefed", "landfall", "licensed", "delivery", "pending", "crossing"]:
 		if not p.get(key) is bool:
@@ -271,6 +274,7 @@ static func _valid_records(p: Dictionary) -> bool:
 func restore(p: Dictionary) -> void:
 	if p.is_empty() or not valid(p):
 		return
+	salvage = p.get("salvage", Wrecks.empty()).duplicate(true)
 	canal = p.get("canal", {})
 	islands = p.get("islands", {})
 	trading = p.get("trading", false)

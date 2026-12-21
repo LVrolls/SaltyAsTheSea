@@ -46,7 +46,7 @@ static func draw(h) -> void:
 			h._center(key, row[2 * x], 19, PAPER, true)
 			h._type(key.end.x + 12, key.position.y + 24, row[2 * x + 1], 18, INK, 96)
 	h._type(282, 805, "绘图盒    滚轮缩放    右拖移图    Home 找船", 17, FADE, 465, 1)
-	var keys := "C 运河      H 净景      F11 全屏"
+	var keys := "W 寻宝    C 运河    H 净景    F11 全屏"
 	if h.g.has_menu:
 		keys += "      F10 菜单"
 	h._type(853, 805, keys, 17, FADE, 465, 1)

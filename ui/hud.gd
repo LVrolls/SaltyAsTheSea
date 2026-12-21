@@ -227,6 +227,8 @@ func _draw() -> void:
 	if g.hidden_ui or g.desk.inspecting:
 		return
 	match g.modal:
+		"wreck", "dive":
+			g.salvage.draw(self)
 		"canal":
 			g.river_run.Face.draw(self, g.river_run)
 			if not g.save_warning.is_empty():
@@ -269,6 +271,7 @@ func _table() -> void:
 			g.rack.draw(self, Rect2(1194, 140, 200, 177))
 		else:
 			g.rack.draw(self, Rect2(1192, 171, 200, 177))
+		g.salvage.tab(self)
 		g.pieces.draw_pickup(self)
 	if not g.save_warning.is_empty():
 		_box(Rect2(260, 86, 660, 39), RED, GOLD)
@@ -507,7 +510,8 @@ func _header(title: String = "", subtitle: String = "") -> void:
 		_tab("menu", Rect2(1482, 16, 106, 51), "菜单", Color("634531"), 18)
 	else:
 		_tab("sound", Rect2(1482, 16, 106, 51), "声音开" if g.audio_on else "静音", Color("634531"), 16)
-	_watch(Vector2(1451, 81))
+	if not g.desk.focused or v.phase not in ["port", "sailing"]:
+		_watch(Vector2(1451, 81))
 
 
 func _captain() -> void:

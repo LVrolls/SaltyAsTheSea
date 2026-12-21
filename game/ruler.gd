@@ -22,6 +22,8 @@ var _sheet
 var _instrument := Rule.new()
 var _bottle: Node3D
 var _radii: Array[Vector2] = []
+# The captain's two trial circles live on tracing paper, never in chart.strokes.
+var dividers: Array[Vector2] = []
 var _tracing := Node2D.new()
 var _focus := false
 var _held := false
@@ -84,6 +86,7 @@ func close() -> void:
 		_sheet.hide()
 		_sheet.queue_free()
 		_g.chart.show()
+	dividers.clear()
 	slips.ticket = {}
 	_sheet = null
 	_g.modal = ""
@@ -198,6 +201,8 @@ func _needle(where: Vector2, label: String, tint: Color) -> void:
 func _draw_needles() -> void:
 	if _sheet == null or passed:
 		return
+	for i in dividers.size():
+		_draw_divider(dividers[i], slips.ticket.lengths[0], slips.TINT[i])
 	if valid_pair():
 		var p: Vector2 = _sheet.pixel(a)
 		var q: Vector2 = _sheet.pixel(b)
@@ -206,6 +211,56 @@ func _draw_needles() -> void:
 		_needle(a, "A", BLUE)
 	if valid_pair():
 		_needle(b, "B", INDIGO)
+
+
+func _draw_divider(center: Vector2, miles_out: float, tint: Color) -> void:
+	var p: Vector2 = _sheet.pixel(center)
+	var radius: float = miles_out * _sheet.pixels_per_mile()
+	var ring := PackedVector2Array()
+	var ticks := PackedVector2Array()
+	var last := p + Vector2.RIGHT * radius
+	for i in range(1, 193):
+		var ray := Vector2.from_angle(TAU * i / 192.)
+		var tip := p + ray * radius
+		ring.append_array(_sheet._clip(last, tip))
+		if i % 8 == 0:
+			var d := ray * (6. if i % 48 == 0 else 3.)
+			ticks.append_array(_sheet._clip(tip - d, tip + d))
+		last = tip
+	if not ring.is_empty():
+		_tracing.draw_multiline(ring, Color(PAPER, .68), 4.3, true)
+		_tracing.draw_multiline(ring, tint, 2.2, true)
+	if not ticks.is_empty():
+		_tracing.draw_multiline(ticks, tint, 1.6, true)
+	if Chart.AREA.grow(-10).has_point(p):
+		_tracing.draw_circle(p, 9, tint, false, 2., true)
+		_tracing.draw_circle(p, 2, tint)
+
+
+func rings_apart() -> bool:
+	return (
+		dividers.size() == 2 and dividers[0].distance_to(dividers[1]) > 2. * slips.ticket.lengths[0]
+	)
+
+
+func try_circle() -> void:
+	var center := b if locked() else a
+	if not center.is_finite() or dividers.size() >= 2 or center in dividers:
+		return
+	dividers.append(center)
+	if dividers.size() == 2:
+		# Fit the captain's own construction without solving for either crossing.
+		var box := Rect2(dividers[0], Vector2.ZERO).expand(center).grow(slips.ticket.lengths[0])
+		var scale := (Chart.AREA.size - Vector2(60, 58)) / (box.size * Chart.MILE)
+		_sheet.focus_on(box.get_center(), minf(scale.x, scale.y))
+		_g.desk.arrange(_sheet)
+		slips.prepare(_sheet, false, slips.ticket)
+	_start_at(center)
+	reply = "再选另一处圆心。试圆随量尺一同收起。"
+	if dividers.size() == 2:
+		reply = "在纸上点出你选的交点 B，再给它写题注。"
+		if rings_apart():
+			reply = "两圆没有交点。擦去试圆，再核对两处圆心。"
 
 
 func _at(screen: Vector2) -> Vector2:
@@ -249,10 +304,12 @@ func _end_at(point: Vector2) -> void:
 		_show()
 
 
-# Long notches come solely from the distances spoken by the boatman.
+# A short distance on a slip already has its own half-mile notch.
 func notch(index: int) -> float:
 	if slips.ticket and index > 6 - slips.ticket.lengths.size():
-		return slips.ticket.lengths[index - 7]
+		var length: float = slips.ticket.lengths[index - 7]
+		if length > 3.:
+			return length
 	return index * .5
 
 

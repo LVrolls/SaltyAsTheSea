@@ -45,6 +45,7 @@ var manuscript := preload("res://ui/heirloom.gd").new()
 var pilotage := preload("res://ui/pilotage.gd").new()
 var folio := preload("res://game/folio.gd").new()
 var printshop := preload("res://game/printshop.gd").new()
+var salvage := preload("res://game/salvage.gd").new()
 var ruler := preload("res://game/ruler.gd").new()
 var yard := preload("res://ui/shipyard.gd").new()
 var pieces := preload("res://ui/piece_box.gd").new()
@@ -242,6 +243,8 @@ func _sync_tray() -> void:
 
 
 func _checkpoint() -> void:
+	if v.phase != "sailing" and not story.salvage.spent.is_empty():
+		Story.Wrecks.end_voyage(story.salvage)
 	if not _protect_save:
 		var ok := save.write(
 			v,
@@ -420,6 +423,9 @@ func _input(event: InputEvent) -> void:
 	):
 		_pause()
 		return
+	if modal in ["wreck", "dive"]:
+		salvage.input(self, event)
+		return
 	if modal == "canal":
 		river_run.input(event)
 		return
@@ -547,6 +553,8 @@ func _input(event: InputEvent) -> void:
 			preferences_changed.emit()
 		elif hidden_ui or desk.inspecting:
 			return
+		elif event.keycode == KEY_W:
+			act("wreck")
 		elif event.keycode == KEY_C:
 			act("canal")
 		elif event.keycode == KEY_I:
@@ -1221,6 +1229,9 @@ func _conclude() -> void:
 
 
 func act(id: String) -> void:
+	if modal in ["wreck", "dive"] or id == "wreck":
+		salvage.action(self, id)
+		return
 	if id == "menu":
 		_pause()
 		return
@@ -1501,6 +1512,7 @@ func act(id: String) -> void:
 			# Draw from the saved career state, independent of menu and sound RNG.
 			nav.begin(chart.route, hash([v._rng.state, v.runs, "sea"]))
 			story.supplied.clear()
+			Story.Wrecks.end_voyage(story.salvage)
 			v.draw_clue = nav.hint
 			chart.route = nav.route
 			tool = 0
