@@ -306,6 +306,8 @@ func _lessons() -> void:
 	await _click("river")
 	await _click("agree")
 	_check(g.modal == "canal" and g.story.trading, "pilot opens the trading voyage")
+	_check(g.river_run.page == "network", "first voyage opens the navigation book")
+	await _key(KEY_ESCAPE)
 
 
 func _pick_quay(i: int) -> void:

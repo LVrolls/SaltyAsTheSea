@@ -10,6 +10,14 @@ const Letters = preload("res://game/canal_letters.gd")
 const Shop = preload("res://ui/river_shop.gd")
 const FairFace = preload("res://ui/canal_fair.gd")
 const Canal = preload("res://game/canal.gd")
+const Routes = preload("res://game/river_routes.gd")
+var heirloom := preload("res://ui/heirloom.gd").new()
+var network: Array[Dictionary] = []
+var choice := -1
+var next_region := -1
+var route_pending := false
+var can_board := false
+var guest := {}
 var sheet: Sheet
 var stop: Dictionary
 var state: Dictionary
@@ -37,6 +45,8 @@ var express := -1
 var duration := 1.
 var heading := ""
 var mouse_quay := -1
+var _from_page := "landing"
+var _before_ticket := "landing"
 var _g
 var _focused := false
 var _basis: Basis
@@ -61,8 +71,9 @@ func open(g, restoring := false) -> void:
 		var market_seed := hash([g.v._rng.seed, g.story.canal.get("seed", 0), "market"])
 		g.story.canal = Canal.fresh(market_seed)
 	state = g.story.canal
-	if not state.has("river"):
-		rules.dispatch(state, "open")
+	var fresh: bool = not state.has("river") and state.step == 0
+	if not state.get("river", {}).has("net"):
+		rules.dispatch(state, "network")
 	fair_draft.clear()
 	dest = -1
 	holding = ""
@@ -84,6 +95,8 @@ func open(g, restoring := false) -> void:
 	sheet.scale = g.chart.scale
 	g.desk.viewport.add_child(sheet)
 	_arrive(not restoring)
+	if fresh and not restoring:
+		_network()
 
 
 func _refresh(save := false) -> void:
@@ -107,7 +120,7 @@ func _arrive(persist := true) -> void:
 	if state.step < Canal.LEGS:
 		_g.desk.boat.show()
 		_g.desk.place(sheet.nodes[sheet.stop], false)
-		_g.desk.face(Vector2.RIGHT if sheet.nodes[sheet.stop].x < 550 else Vector2.LEFT)
+		_g.desk.face(Vector2.LEFT if sheet.reverse else Vector2.RIGHT)
 		_g.desk.watch.show_hour(7. + state.river.clock * .84)
 	else:
 		_g.desk.boat.hide()
@@ -119,14 +132,31 @@ func _sync_desk() -> void:
 	bills = Market.orders(state)
 	charter = Freight.Charters.offer(state)
 	letter = Letters.note(state)
-	next_bill = Freight.forecast(state)
+	var n: Dictionary = state.river.net
+	next_region = n.plan
+	can_board = Routes.boarding(state)
+	guest = Routes.Guests.prompt(state)
+	sheet.reverse = n.reverse
+	sheet.itinerary = (
+		"第 %d 趟 · %s · 第 %d 段" % [n.lap + 1, "回村" if n.reverse else "去港", n.path.size()]
+	)
+	sheet.outlet_label = "出闸"
+	if state.river.leaf == Routes.endpoint(state):
+		sheet.outlet_label = "回村" if n.reverse else "到港"
+	next_bill = "靠岸可返程、扩舱或买船。"
+	if next_region >= 0:
+		var order := Routes.preview(state, next_region)
+		var names := PackedStringArray()
+		for good in order.need:
+			names.append("%s%d" % [good, order.need[good]])
+		next_bill = "下一段先收%s，给 %d 文。" % ["、".join(names), order.pay]
 	if express >= 0 and (express >= bills.size() or bills[express].missing or bills[express].done):
 		express = -1
 	badges.clear()
 	var index: int = state.river.leaf
-	sheet.returning = state.river.extra > 0
+	sheet.returning = false
 	if state.step == 80:
-		heading = "白帆港船坞"
+		heading = stop.place
 		sheet.chart(rules.places(state), index * 10, Canal.CHAPTERS[index], -1, badges)
 		_g.desk.redraw()
 		return
@@ -140,7 +170,7 @@ func _sync_desk() -> void:
 			"sell": "",
 			"fair": "" if Fair.done(state, i) else Fair.title(state, i),
 			"order": marked,
-			"tale": not state.river.extra and i in letter.targets,
+			"tale": (not state.river.extra and i in letter.targets) or passenger_at(i),
 			"visited": index * 10 + i in state.river.visited,
 			"done": index * 10 + i in state.river.served,
 		}
@@ -159,18 +189,23 @@ func _chart() -> void:
 	_g.desk.redraw()
 
 
+func passenger_at(i: int) -> bool:
+	return guest.get("leaf", -1) == state.river.leaf and guest.quay == i and guest.action != ""
+
+
 func place(i: int) -> String:
 	if i == 10:
-		return (
-			"白帆港船坞"
-			if state.river.extra or state.river.leaf == 7
-			else Canal.CHAPTERS[state.river.leaf + 1]
-		)
+		if state.river.leaf == Routes.endpoint(state):
+			return "芦灯村船埠" if sheet.reverse else "白帆港船坞"
+		return Canal.CHAPTERS[next_region] if next_region >= 0 else "选商路"
 	return Canal.STOPS[state.river.leaf * 10 + i][1]
 
 
 func _select(i: int, ticket := -1) -> void:
 	if state.step == 80 or i < 0 or i > 10:
+		return
+	if i == 10 and next_region < 0 and state.river.leaf != Routes.endpoint(state):
+		_network(true)
 		return
 	page = "landing"
 	dest = -1 if i == state.step % 10 else i
@@ -239,6 +274,15 @@ func _order(i: int) -> void:
 	if o.missing.is_empty():
 		_select(o.to, i)
 		return
+	if space_needed(o) > Market.capacity(state):
+		notice = (
+			"客人占了一格，送客后再备货。"
+			if guest and load_size(o) > Market.capacity(state)
+			else "舱位不足。按 E 卖掉多余的货。"
+		)
+		page = "market"
+		_refresh()
+		return
 	var here: int = state.step % 10
 	var lot := Freight.bundle(state, o)
 	if not lot.is_empty() and (here in o.sources or not _has_source(o)):
@@ -252,6 +296,20 @@ func _order(i: int) -> void:
 			_select(o.to, i)
 		return
 	_find_goods(o)
+
+
+func load_size(o: Dictionary) -> int:
+	var units := 0
+	for n in o.need.values():
+		units += n
+	return units
+
+
+func space_needed(o: Dictionary) -> int:
+	var need: int = rules.used(state)
+	for q in o.missing.values():
+		need += q
+	return need
 
 
 func _find_goods(o: Dictionary) -> void:
@@ -299,6 +357,7 @@ func _has_source(o: Dictionary) -> bool:
 
 
 func close(purchased := false) -> void:
+	heirloom.close()
 	flying = false
 	sheet.hide()
 	sheet.queue_free()
@@ -350,7 +409,9 @@ func _ledger() -> void:
 	accounts.clear()
 	var sample := Canal.fresh(state.seed)
 	for entry in state.receipts:
-		var quay: String = rules.places(sample)[sample.step]
+		var quay: String = (
+			rules.current(sample).place if sample.step == 80 else rules.places(sample)[sample.step]
+		)
 		var name: String = "船工"
 		var prev: int = sample.coins
 		if entry is int:
@@ -384,7 +445,7 @@ func _release_chip(e: InputEvent) -> void:
 		pointer = e.position
 		if holding == "helm":
 			var i := _quay(pointer)
-			if i >= 0 and i != dest:
+			if i >= 0 and i != dest and not (i == 10 and next_region == -1):
 				_select(i)
 		_g.hud.queue_redraw()
 	elif e is InputEventMouseButton and not e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
@@ -416,7 +477,10 @@ func cancel_chip() -> void:
 
 
 func _back() -> void:
-	if page != "landing":
+	if page == "manifest":
+		page = _before_ticket
+		_refresh()
+	elif page != "landing":
 		page = "landing"
 		_refresh()
 	elif dest >= 0:
@@ -440,11 +504,16 @@ func _panel(id: String) -> void:
 			page = "landing"
 		else:
 			_ledger()
+	elif id == "seals":
+		page = "seals"
 	elif state.step == 80:
 		if page == "landing" and id == "pay" and rules.dispatch(state, id) != "":
 			close(true)
-		elif id.begins_with("extra") and rules.dispatch(state, id) != "":
+		elif page == "landing" and id in ["rig", "turn"] and rules.dispatch(state, id) != "":
+			_g.sound.play("coin" if id == "rig" else "draw")
 			_arrive()
+			if id == "turn":
+				_network()
 		return
 	elif id == "patron" and charter and not bills[1].done:
 		page = "patron" if page != "patron" else "landing"
@@ -469,6 +538,11 @@ func _pick(i: int) -> void:
 	if i < 0 or i > 2:
 		return
 	match page:
+		"manifest":
+			if can_board and i < 2:
+				_passenger("board%d" % i)
+			elif i == 0:
+				_passenger("visit")
 		"work":
 			_answer(i)
 			_refresh()
@@ -482,6 +556,107 @@ func _pick(i: int) -> void:
 			_order(i)
 
 
+func _network(pending := false) -> void:
+	if state.step >= 80:
+		return
+	network = Routes.options(rules, state)
+	route_pending = pending or dest == 10
+	var exits := Routes.choices(state)
+	choice = next_region if next_region >= 0 or exits.is_empty() else exits[0]
+	# Start with a fresh three-region passage. A player who picked a route
+	# already always sees that route again, even when the offer changes.
+	if next_region < 0 and exits.size() > 2:
+		var n: Dictionary = state.river.net
+		var fresh := [4, 5, 6, 2, 1, 3] if n.reverse else [1, 3, 2, 6, 4, 5]
+		if state.seed % 2 == 1:
+			fresh[0] = 5 if n.reverse else 3
+			fresh[1] = 4 if n.reverse else 1
+		for at in fresh:
+			if at in exits and not at in n.seen:
+				choice = at
+				break
+	page = "network"
+	_refresh()
+
+
+func _confirm_region() -> void:
+	if choice >= 0 and choice != next_region and not _commit("plan%d" % choice, "draw"):
+		return
+	if route_pending or choice < 0:
+		_select(10)
+	else:
+		page = "landing"
+		_refresh()
+
+
+func _passenger(id: String) -> void:
+	if id == "manifest":
+		if page == "manifest":
+			_back()
+		elif can_board or guest:
+			_before_ticket = page
+			page = "manifest"
+			_refresh()
+	elif id == "visit" and guest.get("ready", false):
+		if _commit("visit"):
+			page = "landing"
+	elif page == "manifest" and can_board and _commit(id, "draw"):
+		if _before_ticket == "network" and route_pending:
+			_select(10)
+		else:
+			page = "landing"
+
+
+func _close_reader() -> void:
+	heirloom.close()
+	page = _from_page
+	_refresh()
+
+
+func _routing(id: String) -> void:
+	if id == "heirloom":
+		_from_page = page
+		heirloom.open(_g)
+		page = "heirloom"
+		_refresh()
+	elif id == "network":
+		if page == "network":
+			_back()
+		else:
+			_network()
+	elif id in ["manifest", "visit", "board0", "board1"]:
+		_passenger(id)
+	elif page == "network":
+		if id == "set_region":
+			_confirm_region()
+		elif id.begins_with("region") and int(id[-1]) in Routes.choices(state):
+			choice = int(id[-1])
+			_g.sound.play("click")
+			_refresh()
+
+
+# A bulk click has one animation and checkpoint. The receipts remain
+# ordinary trades. Stop at the first change in price, even mid-stack.
+func _bulk(id: String) -> void:
+	var i := int(id[-1])
+	var key := "buy" if id.begins_with("buy") else "sell"
+	var row: Dictionary = Market.market(state)[i]
+	var count := 0
+	for _slot in Market.capacity(state):
+		if Market.market(state)[i][key] != row[key] or rules.dispatch(state, id) == "":
+			break
+		count += 1
+	if count:
+		notice = (
+			"%s%s × %d  ·  %d 文"
+			% ["买入" if key == "buy" else "卖出", row.good, count, count * row[key]]
+		)
+		_sync_desk()
+		_refresh(true)
+		_g.sound.play("coin")
+		Shop.deal(_g.hud, self, id, Vector2.INF, count)
+
+
 func action(id: String) -> void:
 	if id == "menu":
 		_g.act("menu")
@@ -490,8 +665,16 @@ func action(id: String) -> void:
 		if id in ["canal_skip", "back", "canal_close"]:
 			tick(5.)
 		return
-	if id in ["back", "canal_close"]:
+	if page == "heirloom":
+		if heirloom.action(_g, id):
+			_close_reader()
+	elif id in ["back", "canal_close"]:
 		_back()
+	elif (
+		id in ["network", "manifest", "visit", "board0", "board1", "heirloom", "set_region"]
+		or id.begins_with("region")
+	):
+		_routing(id)
 	elif id == "detour" and page == "landing":
 		var turn := detour()
 		if turn:
@@ -529,10 +712,21 @@ func _key(code: Key) -> void:
 	match code:
 		KEY_ESCAPE, KEY_C:
 			action("back")
+		KEY_M:
+			action("heirloom")
+		KEY_N:
+			action("turn" if state.step == 80 else "network")
+		KEY_P:
+			action("manifest")
 		KEY_J:
 			action("ledger")
 		KEY_LEFT, KEY_RIGHT:
-			if page == "book":
+			if page == "network":
+				var exits := Routes.choices(state)
+				if exits:
+					var index := exits.find(choice) + (1 if code == KEY_RIGHT else -1)
+					action("region%d" % exits[posmod(index, exits.size())])
+			elif page == "book":
 				action("older" if code == KEY_LEFT else "newer")
 			elif page == "landing" and state.step < 80 and not flying:
 				var next := posmod(
@@ -542,7 +736,7 @@ func _key(code: Key) -> void:
 		KEY_E:
 			action("market")
 		KEY_R:
-			action("pilot")
+			action("rig" if state.step == 80 else "pilot")
 		KEY_G:
 			action("goto10")
 		KEY_T:
@@ -556,12 +750,19 @@ func _key(code: Key) -> void:
 		KEY_H:
 			action("guide")
 		KEY_ENTER, KEY_SPACE:
-			action("canal_skip" if flying else ("pay" if state.step == 80 else "sail"))
+			if page == "network":
+				action("set_region")
+			else:
+				action("canal_skip" if flying else ("pay" if state.step == 80 else "sail"))
 		KEY_1, KEY_2, KEY_3:
 			action("pick%d" % (code - KEY_1))
 
 
 func input(e: InputEvent) -> void:
+	if page == "heirloom":
+		if heirloom.input(_g, e):
+			_close_reader()
+		return
 	if not holding.is_empty():
 		_release_chip(e)
 		return
@@ -586,7 +787,13 @@ func input(e: InputEvent) -> void:
 				_refresh()
 				return
 			var key: String = _g.hud.hit(e.position)
-			if key == "" and page == "landing" and state.step < 80 and not flying:
+			if (
+				e.shift_pressed
+				and page == "market"
+				and (key.begins_with("buy") or key.begins_with("sell"))
+			):
+				_bulk(key)
+			elif key == "" and page == "landing" and state.step < 80 and not flying:
 				var i := _quay(e.position)
 				if i == state.step % 10:
 					holding = "helm"

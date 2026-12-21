@@ -157,6 +157,9 @@ func _stage(story: Dictionary, voyage: Dictionary) -> String:
 
 
 func _berth(canal: Dictionary) -> String:
+	var net: Dictionary = canal.get("river", {}).get("net", {})
+	if net:
+		return "第 %d 趟 · %s" % [net.lap + 1, "回村" if net.reverse else "去港"]
 	if canal.step == Story.Canal.LEGS:
 		return "白帆港 · 付船款"
 	if canal.has("river"):
@@ -170,6 +173,11 @@ func _detail(data: Dictionary, story: Dictionary) -> String:
 		var quay: String = (
 			Story.Canal.DOCK if canal.step == Story.Canal.LEGS else Story.Canal.STOPS[canal.step][1]
 		)
+		if (
+			canal.step == Story.Canal.LEGS
+			and canal.get("river", {}).get("net", {}).get("reverse", false)
+		):
+			quay = "芦灯村船埠"
 		return "%s · %d 文" % [quay, canal.coins]
 	if story.get("river", 4) < 4:
 		if not data.chart.route.is_empty():

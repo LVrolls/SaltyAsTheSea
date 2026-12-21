@@ -1,5 +1,5 @@
 extends RefCounted
-## The merchant's scale and the five wooden cargo tiles stay in sight at
+## The merchant's scale and the wooden cargo tiles stay in sight at
 ## the top rail. The near edge holds either the letter or the day's rates.
 const INK := Color("213837")
 const RED := Color("8d301e")
@@ -10,7 +10,11 @@ const COLORS := [
 	Color("ac6835"), Color("385a76"), Color("326354"), Color("818789"), Color("723b29")
 ]
 
-const HOLD := Rect2(765, 21, 292, 84)
+const HOLD := Rect2(750, 21, 310, 84)
+const Routes = preload("res://game/river_routes.gd")
+const Network = preload("res://ui/river_network.gd")
+const Seals = preload("res://ui/river_seals.gd")
+const GuestBook = preload("res://ui/river_guest.gd")
 const Freight = preload("res://game/freight.gd")
 const Market = preload("res://game/canal_market.gd")
 const Fair = preload("res://game/canal_fair.gd")
@@ -32,14 +36,9 @@ static func _header(h, r) -> void:
 	h._slip(Rect2(20, 13, 352, 102))
 	var place: String = r.stop.place if not r.flying else "往 " + r.heading
 	h._type(47, 58, place, 30, INK, 294, 0, true)
-	var track := (
-		"白帆港  ·  立船契"
-		if s.step == 80
-		else (
-			("回运" if s.river.extra else "运河 · 第 %d 折" % (s.river.leaf + 1))
-			+ "  ·  已过 %d 刻" % s.river.clock
-		)
-	)
+	var n: Dictionary = s.river.net
+	var track := "第 %d 趟  ·  %s" % [n.lap + 1, "回村" if n.reverse else "去港"]
+	track += "  ·  结账" if s.step == 80 else "  ·  已过 %d 刻" % s.river.clock
 	h._type(48, 92, track, 19, RED, 300)
 	h._box(Rect2(389, 13, 820, 102), Color("2c170f"), h.EDGE, 10, 2)
 	h._box(Rect2(395, 19, 808, 90), FACE, h.EDGE, 6)
@@ -50,24 +49,31 @@ static func _header(h, r) -> void:
 		415,
 		91,
 		(
-			"现钱%d   货抵%d   信义%d抵%d"
-			% [s.coins, r.rules.used(s) * 2, s.reputation, maxi(0, s.reputation) * 2]
+			"钱%d  货抵%d  信抵%d  印抵%d"
+			% [
+				s.coins,
+				r.rules.used(s) * 2,
+				maxi(0, s.reputation) * 2,
+				n.seals.size() * Routes.VALUE
+			]
 		),
-		18,
+		17,
 		h.WHITE,
-		293
+		330
 	)
-	h._type(714, 67, "货舱", 19, h.FOAM, 58)
+	h._type(700, 66, "货舱", 19, h.FOAM, 50)
 	var k := 0
 	for i in 5:
 		var good: String = r.rules.GOODS[i]
 		for unit in s.cargo[good]:
 			if r.grabbed != k:
-				_counter(h, Vector2(803 + k * 55, 61), good, COLORS[i])
+				_counter(h, Vector2(780 + k * 51, 61), good, COLORS[i])
 			k += 1
-	for slot in range(k, 5):
-		h.draw_circle(Vector2(803 + slot * 55, 62), 23, Color("081b20"), true, -1., true)
-		h.draw_arc(Vector2(803 + slot * 55, 62), 22, 0, TAU, 42, Color("987148"), 1.5, true)
+	for slot in range(k, Market.capacity(s)):
+		h.draw_circle(Vector2(780 + slot * 51, 62), 23, Color("081b20"), true, -1., true)
+		h.draw_arc(Vector2(780 + slot * 51, 62), 22, 0, TAU, 42, Color("987148"), 1.5, true)
+	if n.guest:
+		_counter(h, Vector2(780 + 51 * Market.capacity(s), 61), "客", SEAL)
 	h._button(
 		"market",
 		Rect2(1065, 33, 123, 59),
@@ -206,8 +212,24 @@ static func _tabs(h, r) -> void:
 			Color("695034"),
 			18
 		)
-	var next := "回船坞  G" if s.river.extra or s.river.leaf == 7 else "去下游  G"
-	h._tab("goto10", Rect2(1400, 247, 183, 60), next, Color("195457"), 21)
+	h._tab("goto10", Rect2(1400, 247, 183, 60), r.sheet.outlet_label + "  G", Color("195457"), 21)
+	h._tab("network", Rect2(1400, 322, 183, 60), "商路图  N", Color("903f25"), 21)
+	if r.can_board or r.guest:
+		var label: String = "捎客" if r.can_board else r.guest.name
+		h._tab(
+			"manifest",
+			Rect2(1400, 397, 183, 60),
+			label + "  P",
+			SEAL if r.guest.get("ready", false) else h.WATER,
+			20
+		)
+	var stamp := "船印 · 未领"
+	if s.river.leaf in s.river.net.seals:
+		stamp = "船印 · 已领"
+	elif Routes.earns_seal(s):
+		stamp = "出闸抵 15 文"
+	h._tab("seals", Rect2(1400, 474, 183, 51), stamp, Color("744126"), 18)
+	r.heirloom.token(h, r)
 
 
 static func _manifest(h, r, i: int, x: int) -> void:
@@ -222,7 +244,7 @@ static func _manifest(h, r, i: int, x: int) -> void:
 	h._box(Rect2(x + 19, 768, 46, 43), tint, h.EDGE, 3)
 	h._center(Rect2(x + 19, 767, 46, 43), str(i + 1), 23, h.WHITE, true)
 	var swapped: bool = i == 1 and s.river.chartered
-	var choice: bool = i == 1 and not o.done and not s.river.extra
+	var choice: bool = i == 1 and not o.done and not r.charter.is_empty()
 	var title: String = (
 		"包船 · " + r.charter.name if swapped else "%s  ·  %s" % [o.title, r.place(o.to)]
 	)
@@ -288,13 +310,18 @@ static func _manifest(h, r, i: int, x: int) -> void:
 		accent = true
 	elif lot and (here in o.sources or not r._has_source(o)):
 		label = "装%s   ·   花 %d 文" % [lot.label, lot.cost]
-		accent = s.coins >= lot.cost and r.rules.used(s) + lot.items.size() <= 5
+		accent = s.coins >= lot.cost and r.rules.used(s) + lot.items.size() <= Market.capacity(s)
 	else:
 		for at in o.sources:
 			if Freight.bundle(s, o, at):
 				label = "去%s备货" % r.place(at)
 				break
 	var cost := Freight.Water.cost(s.river.leaf, here, o.to)
+	if r.space_needed(o) > Market.capacity(s):
+		label = (
+			"客占一格  ·  先送客" if r.guest and r.load_size(o) > Market.capacity(s) else "腾出货舱  ·  去集市"
+		)
+		accent = false
 	if s.river.clock + cost > o.time:
 		h._center(button, "赶不上了  ·  直达也要 %d 刻" % cost, 19, RED, true)
 	else:
@@ -315,6 +342,7 @@ static func _salt_offer(r) -> bool:
 	var s: Dictionary = r.state
 	return (
 		s.river.leaf == 0
+		and s.river.net.lap == 0
 		and 1 in r.letter.targets
 		and not (s.flags.has("upper_fish") or s.flags.has("upper_scale"))
 	)
@@ -328,9 +356,32 @@ static func _sailing(h, r) -> void:
 	h._box(packet, Color("0e2e32"), h.GOLD, 10, 2)
 	h._box(packet.grow(-7), Color.TRANSPARENT, h.EDGE, 5)
 	if target < 0:
-		h._type(1036, 799, "点河图上的码头，自选去处", 24, h.WHITE, 492, 0, true)
+		var caption := "点河图上的码头，自选去处"
+		if r.guest and r.guest.action:
+			caption = (
+				"%s  ·  %s要去%s"
+				% [
+					r.rules.CHAPTERS[r.guest.leaf],
+					r.guest.name,
+					r.rules.STOPS[r.guest.leaf * 10 + r.guest.quay][1]
+				]
+			)
+		elif r.state.river.clock >= 12:
+			caption = "天已黑，按 G 看过闸水路"
+		elif not r.bills.is_empty() and r.bills.all(func(o): return o.done or o.late):
+			caption = "按 G 出闸，也可以留下做散货"
+		h._type(1036, 799, caption, 24, h.WHITE, 492, 0, true)
 		h._type(1036, 844, _quotes(r, here), 20, h.FOAM, 495)
-		if not s.river.extra and r.letter.targets:
+		if r.guest.get("ready", false):
+			h._button(
+				"visit",
+				Rect2(1033, 882, 496, 66),
+				r.guest.name + "  ·  " + r.guest.action,
+				true,
+				"action",
+				21
+			)
+		elif not s.river.extra and r.letter.targets:
 			var line: String = "捎信  ·  " + r.letter.title
 			if r.letter.actions:
 				line = "回信  ·  " + r.letter.title
@@ -338,7 +389,7 @@ static func _sailing(h, r) -> void:
 				line = "葛嫂收一包盐，出 7 文  ·  看信"
 			h._button("read_note", Rect2(1033, 882, 496, 66), line, true, "quiet", 20)
 		else:
-			var tip := "按 G 选下游，出闸后换新货单。"
+			var tip := "按 N 挑商路，G 看过闸水路。"
 			if Fair.title(s) and not Fair.done(s):
 				tip = "副业  ·  " + Fair.hint(s) + "   T"
 			h._type(1036, 914, tip, 20, h.GOLD, 490)
@@ -349,7 +400,7 @@ static func _sailing(h, r) -> void:
 	h._type(1337, 798, "行 %d 刻 · 第 %d 刻到" % [plan.cost, plan.arrival], 18, h.GOLD, 193, 2, true)
 	var note: String
 	if target == 10:
-		note = "出闸后本折货单作废，钱和余货随船。"
+		note = "出闸后货单作废，钱和余货随船。"
 		if plan.late:
 			note = "错过闸时，收 %d 文夜航费。" % plan.fee
 	else:
@@ -358,10 +409,27 @@ static func _sailing(h, r) -> void:
 	var tip := ""
 	var go := "开船    空格"
 	if target == 10:
-		tip = "此行直抵船坞。" if title == "白帆港船坞" else r.next_bill
+		tip = r.next_bill
+		if Routes.earns_seal(s):
+			tip = "船印抵15文  ·  " + tip
+		if (
+			r.guest
+			and r.guest.action
+			and r.guest.leaf != r.next_region
+			and not (
+				r.next_region in range(1, 7)
+				and s.river.net.path.size() == 1
+				and r.guest.leaf == Routes.CROSS[r.next_region]
+			)
+		):
+			var quay: String = r.rules.STOPS[r.guest.leaf * 10 + r.guest.quay][1]
+			tip = (
+				"错过%s，%s只付%d文，少收%d文。"
+				% [quay, r.guest.name, r.guest.direct, r.guest.fee - r.guest.direct]
+			)
 		go = "过闸    空格"
 	elif not plan.allowed:
-		tip = "来不及了。可就地做生意，或选下游出闸。"
+		tip = "来不及了。可就地做生意，或按 G 出闸。"
 	elif r.express >= 0 and plan.arrival <= r.bills[r.express].time:
 		go = "送货  +%d 文    空格" % r.bills[r.express].pay
 		tip = "到埠即交单，按右键撤回航线。"
@@ -372,6 +440,8 @@ static func _sailing(h, r) -> void:
 				tip = "想顺路赚 5 文？按 E 多买一包盐，先停银鱼汊。"
 			else:
 				tip = "盐刚好够交单。匀给葛嫂就缺一包。"
+	elif r.passenger_at(target):
+		tip = "到埠后找%s  ·  %s" % [r.guest.name, r.guest.action]
 	elif target in r.letter.targets and not plan.late:
 		tip = "靠岸按 L 回信  ·  " + r.letter.title
 		if target == 1 and _salt_offer(r):
@@ -394,12 +464,31 @@ static func _sailing(h, r) -> void:
 static func _landing(h, r) -> void:
 	_tabs(h, r)
 	var msg: String = r.notice
+	if (
+		r.state.step == 0
+		and r.state.river.net.lap == 0
+		and r.dest == -1
+		and r.state.river.net.at_start
+		and r.rules.used(r.state) == 0
+		and r.state.coins >= 4
+		and Market.market(r.state)[3].stock >= 2
+	):
+		var trail: String = "按 N 选下一段。" if r.next_region < 0 else "出闸后去%s。" % r.place(10)
+		msg = "按 1 装两包盐，花 4 文。空格走 2 刻，收 18 文。" + trail
 	var p: int = r.mouse_quay
 	if p >= 0 and p < 10 and p != r.state.step % 10:
 		var path := Freight.trip(r.state, p)
 		msg = "%s   ·   %d 刻能到    /    %s" % [r.place(p), path.cost, _quotes(r, p)]
 	elif p == 10:
-		msg = "过闸去" + r.place(10) + "。未交的货单就此作废。"
+		msg = "选好商路再过闸，本段未交货单作废。" if r.place(10) == "选商路" else "过闸去" + r.place(10) + "。未交的货单就此作废。"
+	elif h.hover == "seals":
+		msg = "每地限一次。交一单，或高价卖给两处、在一处高价卖出三件。"
+	elif h.hover == "manifest":
+		msg = "捎客占一格货舱。船客会替你指路，绕行多得船钱。" if r.can_board else r.guest.text
+	elif h.hover == "network":
+		msg = "下一段 · " + r.place(10) + "    按 N 看商路和行情。"
+	elif h.hover == "heirloom":
+		msg = "展开大海图。河船停在原处，合上图就能接着走。"
 	elif h.hover == "patron":
 		msg = r.charter.missed if r.charter.missed else r.charter.text
 	elif h.hover == "fair" and not Fair.done(r.state):
@@ -515,12 +604,12 @@ static func _manual(h) -> void:
 	h._type(946, 258, "归燕号    /    三百文", 24, RED, 401, 2, true)
 	h._line(251, 296, 1096)
 	var lines := [
-		["选航路", "点河图上的码头，看收价和耗时。空格开船，沿途不靠岸。右键撤线。"],
-		["看行情", "圆印是特产，方印是紧俏货。按 E 打开集市，拖筹码进舱买货，拖回摊上卖。"],
-		["接急单", "点单备货，货齐后按空格送达。若改过航线，再点货单。最后一刻交货也算。"],
-		["看旗子", "红旗处按 L 回信。T 逛行市，D 找人，J 查账。B 看包船，能顶第二单。"],
-		["赶船闸", "一折十二刻。按 G 选下游，出闸后货单作废。过时每刻收四文，最多收走现钱。"],
-		["换海船", "到船坞时，余货、信义各抵两文。八折付清另得一银。若有短缺，可回运补款。"],
+		["挑商路", "按 N 看商路，直航两段，走支流三段。过闸前能改道。按 P 捎客，占一格舱。"],
+		["做买卖", "圆印是特产，方印是紧俏货。按 E 进集市，按住 Shift 点价签，按现价整批买卖。"],
+		["接急单", "点货单备货，空格送达。红旗处按 L 回信或 P 找船客。B 看包船，能顶第二单。"],
+		["领船印", "交一单，或按高价卖满三件，或高价卖给两处。出闸领印抵十五文，每地一次。"],
+		["赶船闸", "每段十二刻，超时每刻四文。按 G 看渡口，空格过闸。货跟船走，旧单作废。"],
+		["换海船", "两岸都能签船契、扩舱、掉头再跑。按 M 展开大海图，历次出海的笔迹都在。"],
 	]
 	for i in lines.size():
 		var y := 360 + 69 * i
@@ -531,57 +620,89 @@ static func _manual(h) -> void:
 
 static func _yard(h, r) -> void:
 	var s: Dictionary = r.state
-	var capital: int = r.rules.capital(s)
+	var n: Dictionary = s.river.net
+	var money: int = r.rules.capital(s)
 	var ready: bool = r.rules.ready(s)
-	h.draw_rect(Rect2(0, 130, 1600, 870), Color("2116109d"))
-	h._slip(Rect2(149, 165, 1302, 747))
-	h._type(220, 249, "白帆港   ·   归燕号", 40, INK, 674, 0, true)
+	var route := PackedStringArray()
+	for i in n.path:
+		route.append(r.rules.CHAPTERS[i])
+	h.draw_rect(Rect2(0, 130, 1600, 870), Color("21161085"))
+	h._slip(Rect2(213, 163, 1260, 761))
 	h._type(
-		861,
+		275,
 		246,
-		"交单 %d    /    停靠 %d 次    /    夜航费 %d 文" % [s.river.orders, s.river.stops, s.river.fees],
+		"第 %d 趟   ·   %s" % [n.lap + 1, "芦灯村" if n.reverse else "白帆港"],
+		39,
+		INK,
+		602,
+		0,
+		true
+	)
+	h._type(
+		885,
+		244,
+		(
+			"现钱 %+d 文    /    交单 %d    /    夜航费 %d 文"
+			% [s.coins - n.start_cash, s.river.orders - n.start_orders, s.river.fees - n.start_fees]
+		),
 		22,
 		RED,
-		505,
+		520,
 		2,
 		true
 	)
-	h._line(215, 282, 1152)
-	h._wrap(219, 336, r.letter.text, 25, INK, 1140)
-	for i in 4:
-		var vals := [
-			["现钱", s.coins],
-			["余货折价", r.rules.used(s) * 2],
-			["乡亲担保", s.reputation * 2],
-			["合计", capital]
-		]
-		var x := 220 + i * 291
-		h._box(Rect2(x, 415, 269, 111), FACE if i == 3 else Color("e9cd9d"), h.EDGE, 5, 2)
-		h._center(Rect2(x, 424, 269, 37), vals[i][0], 19, h.FOAM if i == 3 else INK, true)
-		h._center(Rect2(x, 461, 269, 55), "%d 文" % vals[i][1], 29, h.WHITE if i == 3 else RED, true)
+	h._line(274, 274, 1135)
+	h._type(277, 320, "  →  ".join(route), 24, RED, 1126, 0, true)
+	h._wrap(277, 369, r.letter.text, 22, INK, 1118)
+	if n.fare:
+		h._type(277, 439, n.fare, 21, RED, 1118)
+	var vals := [
+		["现钱", s.coins],
+		["余货折价", r.rules.used(s) * 2],
+		["乡亲担保", maxi(0, s.reputation) * 2],
+		["船印 × %d" % n.seals.size(), n.seals.size() * Routes.VALUE],
+		["总船资", money]
+	]
+	for i in vals.size():
+		var x := 275 + i * 230
+		h._box(Rect2(x, 475, 212, 113), FACE if i == 4 else Color("e9cd9d"), h.EDGE, 5, 2)
+		h._center(Rect2(x, 483, 212, 40), vals[i][0], 20, h.FOAM if i == 4 else INK, true)
+		h._center(Rect2(x, 520, 212, 54), "%d 文" % vals[i][1], 29, h.WHITE if i == 4 else RED, true)
+	var label := "还差 %d 文" % (r.rules.PRICE - money)
 	if ready:
-		var extra: String = "八折付清，船行多赠一枚银币。" if not s.river.extra else "船行结清了回程的脚钱。"
-		h._type(218, 609, "船契三百文。" + extra, 27, INK, 1152, 1, true)
-		h._type(222, 675, "余钱每七十文换一银，最多带三银出海。", 22, RED, 1145, 1)
-		var label := (
-			"买下归燕号  ·  带 %d 银出海" % r.rules.projected_bonus(s) if h.g.story.inland() else "交清船款，结束重游"
+		label = (
+			"买船出海  ·  另得 %d 银" % r.rules.projected_bonus(s)
+			if h.g.story.inland() and r.rules.projected_bonus(s)
+			else ("买下归燕号" if h.g.story.inland() else "付清船款，结束重游")
 		)
-		h._button("pay", Rect2(499, 744, 602, 82), label, true, "action", 25)
-	else:
-		h._type(220, 599, "船款还差 %d 文。挑一折回运，船行每单多付二十文。" % (300 - capital), 26, RED, 1150, 0, true)
-		h._type(220, 642, "货留在船上。出闸直接回船坞，不用再走全程。", 21, INK, 1104)
-		for i in 8:
-			h._button(
-				"extra%d" % i,
-				Rect2(219 + 292 * (i % 4), 687 + 87 * (i / 4), 269, 71),
-				"%d   %s" % [i + 1, r.rules.CHAPTERS[i]],
-				true,
-				"chosen",
-				23
-			)
+	h._type(274, 661, "归燕号  ·  船契三百文", 32, INK, 543, 0, true)
+	h._type(276, 710, "四印赠一银，余钱每七十文折一银，合计最多三银。", 21, RED, 620)
+	Seals.strip(h, r, Vector2(949, 612))
+	h._type(949, 714, "点印簿看进度  ·  每枚抵十五文", 20, INK, 456, 1)
+	h._button(
+		"turn",
+		Rect2(276, 767, 332, 80),
+		"带货去港  N" if n.reverse else "带货回村  N",
+		true,
+		"chosen" if ready else "action",
+		24
+	)
+	h._button(
+		"rig",
+		Rect2(624, 767, 333, 80),
+		"已扩为六格" if n.rig else "加一格舱  ·  16 文  R",
+		not n.rig and s.coins >= Routes.RIG,
+		"chosen",
+		22
+	)
+	h._button("pay", Rect2(975, 767, 430, 80), label, ready, "action", 24)
+	r.heirloom.token(h, r)
 
 
 static func draw(h, r) -> void:
+	if r.page == "heirloom":
+		r.heirloom.draw(h, r)
+		return
 	_header(h, r)
 	if r.flying:
 		h._slip(Rect2(171, 788, 1258, 163))
@@ -590,6 +711,13 @@ static func draw(h, r) -> void:
 		h._button("canal_skip", Rect2(1160, 836, 220, 69), "靠岸  空格", true, "chosen")
 		return
 	match r.page:
+		"seals":
+			Seals.draw(h, r)
+		"manifest":
+			GuestBook.draw(h, r)
+		"network":
+			Network.draw(h, r)
+			r.heirloom.token(h, r)
 		"book":
 			_book(h, r)
 		"market":

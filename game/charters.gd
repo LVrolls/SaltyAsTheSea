@@ -80,12 +80,17 @@ static func _missed(s: Dictionary, tasks: Array) -> String:
 				and s.river.clock + Water.cost(leaf, here, at) <= 12
 			):
 				return ""
-		return "本折的%s摊已经收了，或是赶不及了。" % stalls[leaf]
+		return "这段的%s摊已经收了，或是赶不及了。" % stalls[leaf]
 	return ""
 
 
 static func offer(s: Dictionary) -> Dictionary:
-	if s.step >= 80 or not s.has("river") or s.river.extra:
+	if (
+		s.step >= 80
+		or not s.has("river")
+		or s.river.extra
+		or (not s.river.chartered and s.river.leaf in s.river.get("net", {}).get("taken", []))
+	):
 		return {}
 	var leaf: int = s.river.leaf
 	var ready := true
@@ -119,4 +124,6 @@ static func claim(s: Dictionary) -> String:
 	s.river.market.paid.append(1)
 	s.river.chartered = true
 	s.river.orders += 1
+	if s.river.has("net"):
+		return "%s，收 %d 文。已抵第二单。" % [job.name, job.pay]
 	return "%s，收 %d 文。本折第二单已换成这趟差事。" % [job.name, job.pay]

@@ -1,6 +1,6 @@
 extends RefCounted
-## Five price tags sit above two detachable waybills. A market sale always
-## takes one piece. Dropping it on a matching bill delivers the whole order.
+## Drag a single counter, trade a batch at the posted rate with Shift,
+## or drop a matching counter on a waybill to deliver its whole manifest.
 const Freight = preload("res://game/freight.gd")
 const Market = preload("res://game/canal_market.gd")
 const Waterways = preload("res://game/waterways.gd")
@@ -32,7 +32,7 @@ static func _piece(i: int) -> Vector2:
 
 
 static func _slot(i: int) -> Vector2:
-	return Vector2(803 + 55 * i, 61)
+	return Vector2(780 + 51 * i, 61)
 
 
 static func _ticket(i: int) -> Rect2:
@@ -83,7 +83,7 @@ static func drop_action(r, at: Vector2) -> String:
 
 # Run this only after the receipt is accepted. Motion is purely visual and
 # never holds up another purchase, a menu change or a save.
-static func deal(h: Control, r, id: String, release := Vector2.INF) -> void:
+static func deal(h: Control, r, id: String, release := Vector2.INF, count := 1) -> void:
 	var chips := []
 	var n := 0
 	var order := id.begins_with("fulfil")
@@ -98,13 +98,15 @@ static func deal(h: Control, r, id: String, release := Vector2.INF) -> void:
 				chips.append([j, _slot(n + k), to])
 			n += need.get(q.good, 0)
 		elif j == i:
-			var slot := _slot(n + q.count - int(id.begins_with("buy")))
-			if id.begins_with("buy"):
-				chips.append([j, release if release.is_finite() else _piece(j), slot])
-			else:
-				chips.append([j, release if release.is_finite() else slot, _piece(j)])
+			var buying := id.begins_with("buy")
+			var first: int = n + q.count - (count if buying else 0)
+			for k in count:
+				var berth := _slot(first + k)
+				var start := _piece(j) if buying else berth
+				var finish := berth if buying else _piece(j)
+				chips.append([j, release if release.is_finite() else start, finish])
 		n += q.count
-	var motion := {"chips": chips, "progress": 0., "step": r.state.step}
+	var motion := {"chips": chips, "progress": 0., "step": r.state.step, "batch": count > 1}
 	h.set_meta(FLIGHT, motion)
 	var tween := h.create_tween()
 	tween.tween_method(
@@ -113,7 +115,7 @@ static func deal(h: Control, r, id: String, release := Vector2.INF) -> void:
 			h.queue_redraw(),
 		0.,
 		1.,
-		.19 if release.is_finite() and not order else .28
+		.19 if release.is_finite() and not order else .28 + .035 * (count - 1)
 	)
 
 
@@ -121,8 +123,13 @@ static func _animate(h, r) -> void:
 	var flight: Dictionary = h.get_meta(FLIGHT, {})
 	if flight.is_empty() or flight.progress >= 1. or flight.step != r.state.step:
 		return
-	var t := smoothstep(0., 1., flight.progress)
-	for chip in flight.chips:
+	var stagger := .075 if flight.batch else 0.
+	var length: float = 1. - stagger * (flight.chips.size() - 1)
+	for i in flight.chips.size():
+		var chip: Array = flight.chips[i]
+		var t := smoothstep(i * stagger, i * stagger + length, flight.progress)
+		if t <= 0. or t >= 1.:
+			continue
 		var from: Vector2 = chip[1]
 		var height := minf(46., from.distance_to(chip[2]) * .16)
 		var at := from.lerp(chip[2], t) - Vector2(.65, 1.) * height * sin(PI * t)
@@ -236,12 +243,17 @@ static func _tag(h, r, i: int, q: Dictionary, there: Dictionary) -> void:
 		h._type(x + 16, 539, status, 19, accent, 216, 1, true)
 
 
+static func _distance(s: Dictionary, to: int) -> int:
+	var reverse: bool = s.river.get("net", {}).get("reverse", false)
+	return Waterways.cost(s.river.leaf, s.step % 10, to, reverse)
+
+
 static func _order(h, r, i: int, o: Dictionary, places: Array, planned: String) -> void:
 	var s: Dictionary = r.state
 	var here: bool = s.step % 10 == o.to
 	var route := "goto%d" % o.to
 	var hand := "fulfil%d" % i
-	var cost := Waterways.cost(s.river.leaf, s.step % 10, o.to)
+	var cost := _distance(s, o.to)
 	var too_far: bool = s.river.clock + cost > o.time
 	var closed: bool = o.late or o.done
 	var ticket := _ticket(i)
@@ -322,7 +334,7 @@ static func _order(h, r, i: int, o: Dictionary, places: Array, planned: String) 
 
 
 static func _route_hint(s: Dictionary, o: Dictionary, places: Array) -> String:
-	if s.river.clock + Waterways.cost(s.river.leaf, s.step % 10, o.to) > o.time:
+	if s.river.clock + _distance(s, o.to) > o.time:
 		return "直达也赶不上这单。上方是散货收价。"
 	if o.missing.is_empty():
 		return "货已备齐。点货单看航线，靠岸后到集市交货。"
@@ -355,13 +367,13 @@ static func _guide(h, r, orders: Array, places: Array, planned := "") -> String:
 		for o in orders:
 			if o.done or o.late or not o.need.has(good) or s.cargo[good] > o.need[good]:
 				continue
-			if s.river.clock + Waterways.cost(s.river.leaf, s.step % 10, o.to) > o.time:
+			if s.river.clock + _distance(s, o.to) > o.time:
 				continue
 			return "这件%s可交「%s」。整单酬 %d 文，散卖后需补货。" % [good, o.title, o.pay]
 	for o in orders:
 		if o.available:
-			return "拖一枚所需货筹到货单上，整单交货。散卖只收一件。"
-	if r.rules.used(r.state) == Market.CAPACITY:
+			return "拖一枚所需货筹到货单上，整单交货。"
+	if r.rules.used(r.state) == Market.capacity(r.state):
 		return "货舱已满。把舱内货筹拖回摊位，卖出一件。"
 	return "货筹拖进舱买入，拖回摊位卖出。也可点价签。"
 
@@ -407,12 +419,16 @@ static func draw(h, r) -> void:
 	var remote: Array = Market.market(s, target) if target >= 0 else []
 	h.draw_rect(Rect2(0, 133, 1600, 867), Color("180d0a67"))
 	Surface.draw(h, PANEL, PANEL.grow(-22), RAIL)
-	h._type(141, 234, r.stop.place + "  ·  集市", 31, GOLD, 385, 0, true)
+	h._type(141, 234, r.stop.place + "  ·  集市", 31, GOLD, 289, 0, true)
 	var note := "本埠行价    ·    卖出的货不再上架"
 	if target >= 0:
 		var place: String = places[s.river.leaf * 10 + target]
 		note = "散货比价    ·    %s收价  −  本埠买价" % place
-	h._type(539, 230, note, 21, PAPER, 664, 1, true)
+	h._type(432, 230, note, 20, PAPER, 412, 1, true)
+	var shift := Rect2(886, 200, 73, 38)
+	h._box(shift, Color("112f30"), h.EDGE, 5, 1)
+	h._center(shift, "Shift", 20, GOLD, true)
+	h._type(966, 227, "+ 点击价签，按现价批量买卖", 19, PAPER, 268)
 	h._button("back", Rect2(1250, 196, 210, 49), "回河图  E", true, "paper", 21)
 	var n := 0
 	for i in quotes.size():
@@ -423,7 +439,7 @@ static func draw(h, r) -> void:
 	h._type(
 		143,
 		600,
-		"限时货单    ·    本折余 %d 刻" % maxi(0, Freight.BELLS - s.river.clock),
+		"限时货单    ·    本段余 %d 刻" % maxi(0, Freight.BELLS - s.river.clock),
 		21,
 		GOLD,
 		525,
@@ -432,7 +448,7 @@ static func draw(h, r) -> void:
 	)
 	var tip := "指向货单比价，点按找码头    ·    截止刻仍可交货"
 	if orders.all(func(o): return o.done or o.late):
-		tip = "本折货单已结束，仍可买卖散货。"
+		tip = "本段货单已结束，仍可买卖散货。"
 	h._type(730, 599, tip, 19, PAPER, 724, 2)
 	for i in orders.size():
 		_order(h, r, i, orders[i], places, planned)

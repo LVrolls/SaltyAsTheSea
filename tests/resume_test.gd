@@ -93,6 +93,7 @@ func _canal() -> void:
 	g.act("river")
 	g.act("agree")
 	_check(g.story.canal.seed == market_seed, "same market seed at the first landing")
+	g.act("back")
 	g.act("bill0")
 	g.act("goto1")
 	g.act("sail")

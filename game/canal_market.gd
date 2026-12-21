@@ -3,6 +3,9 @@ extends RefCounted
 ## published prices and commissions. Only purchases, high bids filled and
 ## paid orders need entries in the saved book when the boat doubles back.
 
+const STOPS := (
+	preload("res://game/canal_upper.gd").STOPS + preload("res://game/canal_lower.gd").STOPS
+)
 const GOODS := ["米", "布", "茶", "盐", "木"]
 const CAPACITY := 5
 const EXTRA_PAY := 20
@@ -217,6 +220,232 @@ const ORDERS := [
 	],
 ]
 
+# When the old fifth-day service comes back upriver, different merchants
+# are still on the wharf. Entries use the same local indices as QUAYS.
+# A return boat starts on the right (9) and exits just beyond 0.
+const UPSTREAM := [
+	# 空坛埠 → 闸下埠
+	[
+		["布布盐", "米"],
+		["茶茶木", "盐"],
+		["木木木米", "盐"],
+		["米米米布", "茶"],
+		["布布茶", "米"],
+		["茶茶米", "木"],
+		["盐盐盐茶", "布"],
+		["米米米盐", "木"],
+		["布布布盐", "木"],
+		["木木木布", "米"],
+	],
+	# 圆桌洲 → 斜柳滩
+	[
+		["盐盐布", "米"],
+		["木木茶", "盐"],
+		["茶茶米", "木"],
+		["布布茶", "木"],
+		["米米米木", "茶"],
+		["盐盐盐布", "米"],
+		["茶茶茶木", "盐"],
+		["木木木茶", "布"],
+		["米米米木", "布"],
+		["布布布米", "盐"],
+	],
+	# 蓝篷口 → 栀子埠
+	[
+		["茶茶盐", "木"],
+		["米米茶", "木"],
+		["盐盐茶", "布"],
+		["茶茶茶布", "米"],
+		["布布布盐", "茶"],
+		["木木木米", "盐"],
+		["茶茶茶布", "米"],
+		["木木木米", "布"],
+		["盐盐盐米", "茶"],
+		["布布布木", "米"],
+	],
+	# 听戏桥 → 头锅岭
+	[
+		["茶茶布", "木"],
+		["木木木米", "盐"],
+		["茶茶盐", "米"],
+		["布布茶", "木"],
+		["米米米盐", "茶"],
+		["茶茶茶木", "布"],
+		["盐盐盐木", "米"],
+		["木木木米", "布"],
+		["布布布茶", "木"],
+		["米米米盐", "茶"],
+	],
+	# 分盐口 → 铜锣滩
+	[
+		["茶茶米", "木"],
+		["米米木", "布"],
+		["布布布盐", "米"],
+		["木木茶", "布"],
+		["茶茶茶盐", "布"],
+		["米米米盐", "茶"],
+		["布布布茶", "木"],
+		["米米米木", "盐"],
+		["木木木布", "米"],
+		["盐盐盐布", "茶"],
+	],
+	# 两家亭 → 淋卤棚
+	[
+		["木木布", "米"],
+		["布布茶", "木"],
+		["茶茶茶布", "盐"],
+		["盐盐盐米", "木"],
+		["木木木茶", "布"],
+		["米米米盐", "木"],
+		["茶茶茶木", "盐"],
+		["茶茶茶布", "米"],
+		["布布布米", "木"],
+		["木木木布", "盐"],
+	],
+	# 避潮亭 → 百船埠
+	[
+		["木木茶", "米"],
+		["盐盐米", "布"],
+		["米米米布", "木"],
+		["木木木米", "茶"],
+		["茶茶茶木", "米"],
+		["盐盐盐米", "布"],
+		["茶茶茶木", "米"],
+		["布布布茶", "木"],
+		["木木木米", "盐"],
+		["米米米布", "木"],
+	],
+	# 白帆港 → 燕子沙
+	[
+		["盐盐米", "木"],
+		["布布米", "茶"],
+		["米米米盐", "布"],
+		["茶茶木", "盐"],
+		["布布米", "木"],
+		["木木木布", "米"],
+		["盐盐盐布", "茶"],
+		["茶茶茶米", "布"],
+		["米米米木", "茶"],
+		["布布布盐", "米"],
+	],
+]
+# Each buyer differs from both adjacent downstream trips, even where
+# the morning and evening traders both want the same goods.
+const UPSTREAM_BUYERS := [
+	[7, 1, 4],
+	[5, 2, 7],
+	[0, 5, 7],
+	[0, 2, 5],
+	[7, 2, 3, 6],
+	[5, 0, 4],
+	[1, 3, 4],
+	[0, 1, 7],
+]
+
+# The right bank sends repairs, provisions and stage gear back to the
+# people who supplied the downstream skiffs. Either pair fits five slots.
+const RETURN_ORDERS := [
+	[
+		[
+			["换牛杠", 7, 3, {"木": 1, "布": 1}, 21, 1, [9]],
+			["小满夜饭", 4, 8, {"米": 2, "盐": 1}, 33, 1, [7]],
+		],
+		[
+			["缝棚顶", 6, 4, {"布": 2}, 22, 1, [8]],
+			["葛嫂摆席", 1, 8, {"盐": 1, "米": 1, "茶": 1}, 36, 1, [6, 3]],
+		],
+	],
+	[
+		[
+			["垫瓷筐", 7, 3, {"布": 2}, 23, 0, [9]],
+			["修水轮", 2, 7, {"木": 3, "布": 1}, 41, 1, [7, 5]],
+		],
+		[
+			["闸丁饭", 5, 4, {"米": 2}, 20, 1, [8]],
+			["桥下开席", 1, 9, {"盐": 1, "茶": 1, "布": 1}, 37, 1, [5, 6]],
+		],
+	],
+	[
+		[
+			["试新花", 7, 3, {"布": 1, "木": 1}, 20, 1, [9]],
+			["搭蚕架", 1, 7, {"木": 3, "布": 1}, 41, 1, [7, 3]],
+		],
+		[
+			["染布固色", 5, 4, {"盐": 2}, 22, 1, [8]],
+			["布庄扩铺", 0, 10, {"木": 2, "米": 1, "布": 2}, 43, 1, [5, 4]],
+		],
+	],
+	[
+		[
+			["桃姐午饭", 2, 5, {"米": 2, "盐": 1}, 21, 1, [9]],
+			["常九起灶", 0, 10, {"木": 3, "米": 1}, 39, 1, [1]],
+		],
+		[
+			["补戏箱", 5, 5, {"布": 2}, 21, 1, [8]],
+			["搭凉棚", 3, 9, {"木": 1, "米": 1, "茶": 1}, 39, 1, [5, 7]],
+		],
+	],
+	[
+		[
+			["包蛤蜊", 7, 3, {"盐": 1, "布": 1}, 21, 1, [9]],
+			["糕婆开甑", 2, 8, {"米": 2, "木": 1, "茶": 1}, 39, 1, [7, 4]],
+		],
+		[
+			["修算盘", 6, 4, {"木": 2}, 22, 1, [8]],
+			["娘娘上妆", 3, 8, {"布": 1, "茶": 1, "米": 1}, 37, 1, [6, 5]],
+		],
+	],
+	[
+		[
+			["换闸板", 5, 3, {"木": 2}, 23, 1, [9]],
+			["灶工送饭", 0, 8, {"米": 3, "茶": 1, "布": 1}, 43, 1, [5, 7]],
+		],
+		[
+			["扎蟹篓", 4, 5, {"布": 2}, 22, 1, [8]],
+			["新车轴", 1, 8, {"木": 2, "茶": 1}, 37, 1, [4]],
+		],
+	],
+	[
+		[
+			["采茶饭", 4, 4, {"米": 1, "布": 1}, 20, 1, [9]],
+			["阿孟配舱", 3, 9, {"茶": 2, "木": 1, "米": 1}, 42, 1, [4, 2]],
+		],
+		[
+			["燕尾补舵", 7, 4, {"木": 2}, 21, 1, [8]],
+			["翻新旧帆", 1, 9, {"布": 2, "木": 1}, 36, 1, [7, 3]],
+		],
+	],
+	[
+		[
+			["包红账", 7, 3, {"布": 2}, 22, 1, [9]],
+			["塔下值夜", 1, 9, {"茶": 1, "米": 1, "木": 1}, 37, 1, [7, 5]],
+		],
+		[
+			["船棚加餐", 5, 6, {"米": 2}, 20, 1, [8]],
+			["铺拖板", 0, 9, {"木": 3, "布": 1}, 40, 1, [5]],
+		],
+	],
+]
+
+# On repeat visits the introductory salt commission has been settled.
+const REOPENED := [
+	[
+		["小满开灶", 4, 4, {"米": 2}, 20, 1, [3]],
+		["换闸木", 7, 9, {"木": 3, "盐": 1}, 39, 1, [6]],
+	],
+	[
+		["扛新篙", 7, 6, {"木": 2}, 22, 1, [6]],
+		["护坛口", 9, 9, {"布": 2, "米": 1}, 34, 1, [7]],
+	],
+]
+
+
+# A passenger has a place on board until disembarking. The unmodified
+# five-place hold still applies to every earlier receipt book.
+static func capacity(s: Dictionary) -> int:
+	var net: Dictionary = s.get("river", {}).get("net", {})
+	return CAPACITY + int(net.get("rig", 0) == 1) - (1 if net.get("guest", "") else 0)
+
 
 static func init(s: Dictionary) -> void:
 	s.river.market = {"bought": {}, "sold": {}, "paid": []}
@@ -224,7 +453,64 @@ static func init(s: Dictionary) -> void:
 
 # Ports use 0–9. Separate draws choose the order pair and the bulk buyer.
 static func _roll(s: Dictionary, stream: int) -> int:
+	var net: Dictionary = s.river.get("net", {})
+	if net and (net.reverse or net.lap > 0):
+		return hash([s.seed, s.river.leaf, net.reverse, net.lap, stream])
 	return hash([s.seed, s.river.leaf, s.river.get("extra", 0), stream])
+
+
+# Read the same board as the shop. A future reach has a fresh ledger,
+# but advertising the current one must honour bids already filled.
+static func outlook(s: Dictionary, leaf := -1, reverse := false, lap := -1) -> String:
+	if not s.has("river") or not s.river.has("net") or leaf < -1 or leaf >= QUAYS.size():
+		return ""
+	var board := s
+	var net: Dictionary = s.river.net
+	var day: int = net.lap if lap < 0 else lap
+	if leaf == -1:
+		if s.step >= 80:
+			return ""
+		leaf = s.river.leaf
+	elif s.step >= 80 or leaf != s.river.leaf or reverse != net.reverse or day != net.lap:
+		board = {
+			"seed": s.seed,
+			"step": leaf * 10 + (9 if reverse else 0),
+			"paid": false,
+			"coins": 0,
+			"cargo": {"米": 0, "布": 0, "茶": 0, "盐": 0, "木": 0},
+			"river": {"leaf": leaf, "net": {"lap": day, "reverse": reverse}},
+		}
+		init(board)
+	var port := _buyer(board)
+	var place: String = STOPS[leaf * 10 + port][1]
+	for q in market(board, port):
+		if q.high:
+			return "%s收%s%d件·每件%d文" % [place, q.good, q.demand, q.sell]
+	return "%s已收足" % place
+
+
+# Successive visits in the same direction are two legs apart. Rotate
+# the customers, independently of the seeded prices, so a popular run
+# has a new pair of bills and a different wholesale buyer next time.
+static func _rotation(s: Dictionary, stream: int, count: int) -> int:
+	var net: Dictionary = s.river.get("net", {})
+	if not net or (not net.reverse and net.lap == 0):
+		return _roll(s, stream) % count
+	var first := hash([s.seed, s.river.leaf, 0, stream])
+	return (first + floori(net.lap / 2.0)) % count
+
+
+static func _buyer(s: Dictionary) -> int:
+	var reverse: bool = s.river.has("net") and s.river.net.reverse
+	var buyers: Array = (UPSTREAM_BUYERS if reverse else WHOLESALE)[s.river.leaf]
+	return buyers[_rotation(s, -2, buyers.size())]
+
+
+# The auctioneer excludes the same scarce good as the shop, even
+# after the last high bid has already been filled on this visit.
+static func quay(s: Dictionary, at: int) -> Array:
+	var reverse: bool = s.river.has("net") and s.river.net.reverse
+	return (UPSTREAM if reverse else QUAYS)[s.river.leaf][at]
 
 
 static func market(s: Dictionary, at := -1) -> Array[Dictionary]:
@@ -234,17 +520,18 @@ static func market(s: Dictionary, at := -1) -> Array[Dictionary]:
 	var here: int = s.step % 10
 	if at == -1:
 		at = here
-	var quay: Array = QUAYS[s.river.leaf][at]
-	var goods: String = quay[0]
-	var wanted: String = quay[1]
+	var net: Dictionary = s.river.get("net", {})
+	var reverse: bool = not net.is_empty() and net.reverse
+	var stall := quay(s, at)
+	var goods: String = stall[0]
+	var wanted: String = stall[1]
 	var roll := _roll(s, at)
 	var visiting := GOODS.duplicate()
 	visiting.erase(goods[0])
 	visiting.erase(wanted)
 	var extra: String = visiting[roll % visiting.size()]
-	var buyers: Array = WHOLESALE[s.river.leaf]
-	var bulk: bool = at == buyers[_roll(s, -2) % buyers.size()]
-	var room := CAPACITY
+	var bulk := at == _buyer(s)
+	var room := capacity(s)
 	for good in GOODS:
 		room -= s.cargo[good]
 	for i in GOODS.size():
@@ -264,10 +551,15 @@ static func market(s: Dictionary, at := -1) -> Array[Dictionary]:
 			if demand:
 				sell += (8 if bulk else 4) + swing % 3
 			buy = sell + 2
+		elif reverse and at == 9 and good == goods[-1]:
+			# The small lot on the returning raft is sold at cost. Even
+			# mixed first commissions can be funded with only eight wen.
+			buy = COST[i]
+			sell = buy - 1
 		elif not low:
 			sell = COST[i] + ((swing >> 1) % 3)
 			buy = sell + 2 - brought
-		elif s.step < 10 and at == 0:
+		elif s.step < 10 and at == 0 and (not net or (net.lap == 0 and not reverse)):
 			buy = 2
 			sell = 1
 		var row := {
@@ -292,7 +584,12 @@ static func orders(s: Dictionary) -> Array[Dictionary]:
 	if not s.has("river") or s.step >= 80 or s.paid:
 		return result
 	var selection: Array = ORDERS[s.river.leaf]
-	var pair: Array = selection[_roll(s, -1) % selection.size()]
+	if s.river.has("net"):
+		if s.river.net.reverse:
+			selection = RETURN_ORDERS[s.river.leaf]
+		elif s.river.leaf == 0 and s.river.net.lap > 0:
+			selection = REOPENED
+	var pair: Array = selection[_rotation(s, -1, selection.size())]
 	for i in pair.size():
 		var offer: Array = pair[i]
 		var done: bool = i in s.river.market.paid

@@ -86,6 +86,9 @@ static func progress(s: Dictionary) -> Dictionary:
 # Use no global draws. The same station must deal exactly the same tiles,
 # bids and shoals when reopening the modal, replaying or restoring a book.
 static func _roll(s: Dictionary, tag: String, n: int) -> int:
+	var lap: int = s.river.get("net", {}).get("lap", 0)
+	if lap > 0:
+		return posmod(hash([s.seed, lap, s.step, "turn", tag]), n)
 	return posmod(hash([s.seed, s.river.get("extra", 0), s.step, tag]), n)
 
 
@@ -199,7 +202,7 @@ static func _load(s: Dictionary, loads: Array) -> String:
 # is never among the goods on offer, even when the market is sold out.
 static func lots(s: Dictionary) -> Array:
 	var goods := _deal(s, "lots", GOODS)
-	goods.erase(Market.QUAYS[s.river.leaf][s.step % 10][1])
+	goods.erase(Market.quay(s, s.step % 10)[1])
 	var result := []
 	var pair := _roll(s, "pair", 4)
 	for i in goods.size():
@@ -238,8 +241,8 @@ static func bid_error(s: Dictionary, sale: Array, bids: Array) -> String:
 		slots += sale[i].count
 	if cost == 0:
 		return "点钱串投标，可以同时投几批。"
-	if slots > Market.CAPACITY:
-		return "全中还差%d格舱。撤一标或先去卖货。" % (slots - Market.CAPACITY)
+	if slots > Market.capacity(s):
+		return "全中还差%d格舱。撤一标或先去卖货。" % (slots - Market.capacity(s))
 	return "全中还差%d文。点价钱改标。" % (cost - s.coins) if cost > s.coins else ""
 
 

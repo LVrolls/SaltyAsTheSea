@@ -4,6 +4,7 @@ extends "res://game/canal_sheet.gd"
 ## Both the route planner and the engraver use the same reaches. Sailing in
 ## either direction takes the same time and doesn't stop at intervening towns.
 const OUTLET := 10
+const BELLS := 12
 const REACHES := [
 	# The fish market and the rice boats skirt opposite sides of an island.
 	[
@@ -267,12 +268,28 @@ const PLATES := [
 	],
 ]
 
-# The atlas is immutable. Solve each little network once, including for
-# traders asking for a quote while the paper viewport is closed.
-static var _times := {}
-static var _first := {}
+# The ten quays keep their original positions when sailing upstream.
+# Each return landing has a seal and label on the west bank, one new
+# bend to that landing and a revised bend at the adjacent fork.
+const UPSTREAM := [
+	[[72, 447, 77, 510], -17, 4, -19],
+	[[78, 356, 82, 423], -17, 3, 10],
+	[[60, 240, 76, 153], 21, 1, 20],
+	[[72, 433, 77, 501], -21, 2, -3],
+	[[68, 224, 77, 142], 14, 1, 6],
+	[[72, 435, 77, 505], -19, 2, -6],
+	[[74, 283, 78, 363], -13, 1, 19],
+	[[88, 192, 78, 109], 4, 2, -9],
+]
+
+static var _networks := {}
 
 var returning := false
+var reverse := false
+var itinerary := ""
+var outlet_label := ""
+var _upstream := false
+var _reaches: Array
 var _badges: Array
 var _captions := PackedVector2Array()
 var _rivers: Array[PackedVector2Array] = []
@@ -280,7 +297,22 @@ var _lengths := PackedFloat32Array()
 var _directions := {}
 
 
-static func _plan_routes(book: int) -> void:
+# Cache both directions independently. Repainting the current sheet must
+# not change a price or a path already quoted in another captain's book.
+static func _network(book: int, upstream: bool) -> Dictionary:
+	var key := Vector2i(book, int(upstream))
+	if _networks.has(key):
+		return _networks[key]
+	var edges: Array = REACHES[book]
+	if upstream:
+		var mouth: Array = UPSTREAM[book]
+		edges = edges.duplicate(true)
+		for edge in edges:
+			if edge[1] == OUTLET:
+				edge[0] = 0
+				edge[3] = mouth[1]
+			elif edge[0] == 0 and edge[1] == mouth[2]:
+				edge[3] = mouth[3]
 	var dist := []
 	var first := []
 	for i in OUTLET + 1:
@@ -291,7 +323,7 @@ static func _plan_routes(book: int) -> void:
 			hop.append(j)
 		dist.append(row)
 		first.append(hop)
-	for edge in REACHES[book]:
+	for edge in edges:
 		dist[edge[0]][edge[1]] = edge[2]
 		dist[edge[1]][edge[0]] = edge[2]
 	for k in OUTLET + 1:
@@ -301,8 +333,8 @@ static func _plan_routes(book: int) -> void:
 				if via < dist[i][j]:
 					dist[i][j] = via
 					first[i][j] = first[i][k]
-	_times[book] = dist
-	_first[book] = first
+	_networks[key] = {"reaches": edges, "times": dist, "first": first}
+	return _networks[key]
 
 
 static func _valid_trip(book: int, source: int, target: int) -> bool:
@@ -316,22 +348,19 @@ static func _valid_trip(book: int, source: int, target: int) -> bool:
 	)
 
 
-static func cost(book: int, source: int, target: int) -> int:
+static func cost(book: int, source: int, target: int, reverse := false) -> int:
 	if not _valid_trip(book, source, target):
 		return -1
-	if not _times.has(book):
-		_plan_routes(book)
-	return _times[book][source][target]
+	return _network(book, reverse).times[source][target]
 
 
-static func path(book: int, source: int, target: int) -> Array[int]:
+static func path(book: int, source: int, target: int, reverse := false) -> Array[int]:
 	if not _valid_trip(book, source, target):
 		return []
-	if not _first.has(book):
-		_plan_routes(book)
+	var first: Array = _network(book, reverse).first
 	var turns: Array[int] = [source]
 	while source != target:
-		source = _first[book][source][target]
+		source = first[source][target]
 		turns.append(source)
 	return turns
 
@@ -342,7 +371,7 @@ func build(places: Array[String], step: int, heading: String) -> void:
 
 func chart(places: Array[String], step: int, heading: String, dest: int, badges: Array) -> void:
 	var book := mini(step / 10, PLATES.size() - 1)
-	if nodes.is_empty() or book != leaf:
+	if nodes.is_empty() or book != leaf or _upstream != reverse:
 		leaf = book
 		_engrave()
 	stop = step - leaf * 10
@@ -358,10 +387,15 @@ func _engrave() -> void:
 	nodes.clear()
 	_captions.clear()
 	_rivers.clear()
-	for mark in PLATES[leaf]:
+	_upstream = reverse
+	_reaches = _network(leaf, reverse).reaches
+	for i in PLATES[leaf].size():
+		var mark: Array = UPSTREAM[leaf][0] if reverse and i == OUTLET else PLATES[leaf][i]
 		nodes.append(Vector2(mark[0], mark[1]))
 		_captions.append(Vector2(mark[2], mark[3]))
-	for edge in REACHES[leaf]:
+	if reverse and leaf == 7:
+		_captions[0] = Vector2(112, 376)
+	for edge in _reaches:
 		var a := nodes[edge[0]]
 		var b := nodes[edge[1]]
 		var side := a.direction_to(b).orthogonal()
@@ -406,7 +440,7 @@ func _envelope(i: int) -> Vector2:
 
 
 func _name_box(i: int) -> Rect2:
-	var width := 123.
+	var width := 84. if reverse else 123.
 	if i != OUTLET:
 		width = names[leaf * 10 + i].length() * 25. + (5. if _badges.is_empty() else 71.)
 	return Rect2(_captions[i] - Vector2(width * .5, 18.), Vector2(width, 36.))
@@ -418,14 +452,14 @@ func _trace(source: int, target: int) -> void:
 	_directions.clear()
 	if target < 0 or source == target:
 		return
-	var turns := path(leaf, source, target)
+	var turns := path(leaf, source, target, reverse)
 	route.append(nodes[source])
 	_lengths.append(0.)
 	for i in range(1, turns.size()):
 		var a := turns[i - 1]
 		var b := turns[i]
-		for j in REACHES[leaf].size():
-			var edge: Array = REACHES[leaf][j]
+		for j in _reaches.size():
+			var edge: Array = _reaches[j]
 			var forward: bool = edge[0] == a and edge[1] == b
 			if not forward and (edge[0] != b or edge[1] != a):
 				continue
@@ -451,7 +485,12 @@ func cruise(source: int, target: int, t: float) -> Vector2:
 
 
 func along(leg: int, blend: float) -> Vector2:
-	return cruise(leg, next if next >= 0 else mini(leg + 1, OUTLET), blend)
+	var target := next
+	if target < 0:
+		target = mini(leg + 1, OUTLET)
+		if reverse:
+			target = leg - 1 if leg > 0 and leg < OUTLET else OUTLET
+	return cruise(leg, target, blend)
 
 
 func _draw() -> void:
@@ -490,7 +529,7 @@ func _border() -> void:
 		)
 		draw_circle(end, 3, INDIGO)
 	_label(Vector2(548, 63), chapter, 32, INDIGO, 400)
-	_label(Vector2(147, 60), "逢五船  ·  第%s折" % "一二三四五六七八"[leaf], 24, VERMILION, 242)
+	_label(Vector2(147, 60), "逢五船  ·  逆水" if reverse else "逢五船  ·  顺水", 24, VERMILION, 242)
 	_seal(Vector2(863, 51), "买", true)
 	_label(Vector2(910, 59), "特产", 21, TEAL, 58)
 	_seal(Vector2(966, 51), "卖", false)
@@ -507,20 +546,32 @@ func _border() -> void:
 	_label(Vector2(973, y + 8), "一点一刻", 21, INDIGO, 130)
 	if next != -1 and next != stop:
 		var place := names[leaf * 10 + next] if next < OUTLET else _outlet_name()
+		if next < OUTLET or place in ["上游", "下游"]:
+			place = "往 " + place
 		_label(
 			Vector2(548, y + 8),
-			"往 %s    ·    水程 %d 刻" % [place, cost(leaf, stop, next)],
+			"%s    ·    水程 %d 刻" % [place, cost(leaf, stop, next, reverse)],
 			23,
 			RUST,
 			462
 		)
 	else:
-		for i in PLATES.size():
-			var p := Vector2(338 + i * 60, y)
-			draw_line(p - Vector2(30, 0), p + Vector2(30, 0), FADED, 1.5, true)
-			draw_circle(p, 13., INK, true, -1, true)
-			draw_circle(p, 11., VERMILION if i <= leaf else PAPER, true, -1, true)
-			_label(p + Vector2(0, 6), str(i + 1), 16, PAPER if i <= leaf else INDIGO, 30)
+		var summary := itinerary
+		if summary.is_empty():
+			summary = (
+				"%s   ·   %s"
+				% [
+					names[leaf * 10 + (9 if reverse else 0)],
+					names[leaf * 10 + (0 if reverse else 9)]
+				]
+			)
+		var font_size := 23
+		while (
+			font_size > 16
+			and SERIF.get_string_size(summary, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > 502.
+		):
+			font_size -= 1
+		_label(Vector2(548, y + 8), summary, font_size, INDIGO, 502)
 
 
 func _shores(rng: RandomNumberGenerator) -> void:
@@ -548,6 +599,8 @@ func _shores(rng: RandomNumberGenerator) -> void:
 			_village(rng, Vector2(680, 510), 6)
 			_boat(312, 420, .61, PAPER)
 			_village(rng, Vector2(431, 169), 5)
+			if reverse:
+				_boat(946, 199, .9, GILT)
 		2:
 			_hills(rng, Vector2(568, 402), .78)
 			draw_set_transform(Vector2(571, 410), 0., Vector2.ONE * .75)
@@ -556,6 +609,8 @@ func _shores(rng: RandomNumberGenerator) -> void:
 			_pavilion(Vector2(732, 280), INDIGO)
 			_village(rng, Vector2(976, 435), 5)
 			_boat(376, 379, .51, INDIGO)
+			if reverse:
+				_boat(966, 253, .85, Color("537f97"))
 		3:
 			_hills(rng, Vector2(249, 369), 1.05)
 			_ridge(rng, Vector2(213, 391), 56, true)
@@ -565,6 +620,9 @@ func _shores(rng: RandomNumberGenerator) -> void:
 			_village(rng, Vector2(962, 489), 4)
 			_boat(634, 244, .53, GILT)
 			_village(rng, Vector2(112, 171), 4)
+			if reverse:
+				_ridge(rng, Vector2(944, 194), 58, true)
+				_pavilion(Vector2(960, 207), RUST)
 		4:
 			_hills(rng, Vector2(492, 397), .91, false)
 			_boat(483, 402, 1.06, GILT, true)
@@ -585,6 +643,8 @@ func _shores(rng: RandomNumberGenerator) -> void:
 				)
 			_village(rng, Vector2(312, 276), 4)
 			_pavilion(Vector2(115, 170), VERMILION)
+			if reverse:
+				_village(rng, Vector2(943, 168), 6)
 		6:
 			_hills(rng, Vector2(940, 221), .93)
 			_boat(953, 230, 1., Color("6296aa"))
@@ -596,7 +656,7 @@ func _shores(rng: RandomNumberGenerator) -> void:
 			draw_set_transform(Vector2(951, 182), 0., Vector2.ONE * 2.1)
 			_tower(Vector2.ZERO)
 			draw_set_transform(Vector2.ZERO)
-			_boat(114, 186, .68, GILT)
+			_boat(967 if reverse else 114, 360 if reverse else 186, .68, GILT)
 			_boat(516, 265, .8, PAPER)
 			_boat(977, 468, .78, PAPER)
 			_village(rng, Vector2(532, 407), 6)
@@ -670,7 +730,7 @@ func _channels(rng: RandomNumberGenerator) -> void:
 		var stream := _rivers[i]
 		var middle := stream.size() / 2
 		var v := stream[middle - 1].direction_to(stream[middle + 1])
-		var ticks: int = REACHES[leaf][i][2]
+		var ticks: int = _reaches[i][2]
 		for j in ticks:
 			var p := stream[middle] + v * (j * 13 - (ticks - 1) * 6.5)
 			draw_circle(p, 5.8, INK, true, -1., true)
@@ -678,7 +738,11 @@ func _channels(rng: RandomNumberGenerator) -> void:
 
 
 func _outlet_name() -> String:
-	return "入船坞" if returning or leaf == PLATES.size() - 1 else "下游"
+	if not outlet_label.is_empty():
+		return outlet_label
+	if returning or (not reverse and leaf == PLATES.size() - 1 and itinerary.is_empty()):
+		return "入船坞"
+	return "上游" if reverse else "下游"
 
 
 func _seal(p: Vector2, glyph: String, buy: bool) -> void:

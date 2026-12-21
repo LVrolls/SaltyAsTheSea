@@ -1,21 +1,14 @@
-extends RefCounted
-## A single downstream freight run. Cash, the five hold slots and promises
-## made on the river belong to the little skiff until the ship changes hands.
+extends "res://game/canal_accounts.gd"
+## Cash, cargo and promises follow the skiff across trips in both directions.
+## Legacy receipts use the unmodified pre-network prices and five-slot hold.
 
 const Freight = preload("res://game/freight.gd")
 const Upper = preload("res://game/canal_upper.gd")
 const Lower = preload("res://game/canal_lower.gd")
 const CHAPTERS := Upper.CHAPTERS + Lower.CHAPTERS
 const STOPS := Upper.STOPS + Lower.STOPS
-const LEGS := 80
-const PRICE := 300
-const CAPACITY := 5
-const GOODS := ["米", "布", "茶", "盐", "木"]
 const KINDS := ["市集", "浅滩", "码头", "水闸", "船坞"]
 const PILOTS := {1: "tow", 4: "sound", 8: "fish"}
-const SALVAGE := 2
-const SURETY := 2
-const SILVER := 70
 const DOCK := "白帆港船坞"
 
 # Never ask a penniless crew to replay the campaign. These are whole
@@ -65,53 +58,6 @@ func places(_s: Dictionary) -> Array[String]:
 	return _places.duplicate()
 
 
-func used(s: Dictionary) -> int:
-	var n := 0
-	for good in GOODS:
-		n += s.cargo[good]
-	return n
-
-
-func hold(s: Dictionary) -> String:
-	var list := PackedStringArray()
-	for good in GOODS:
-		if s.cargo[good]:
-			list.append("%s%d" % [good, s.cargo[good]])
-	return "货舱 %d/%d · %s" % [used(s), CAPACITY, " ".join(list) if list else "空舱"]
-
-
-func capital(s: Dictionary) -> int:
-	if s.paid:
-		return s.coins
-	return s.coins + used(s) * SALVAGE + maxi(0, s.reputation) * SURETY
-
-
-func status(s: Dictionary) -> String:
-	return "船资 %d/%d · 现钱 %d · 信义 %d" % [capital(s), PRICE, s.coins, s.reputation]
-
-
-func ready(s: Dictionary) -> bool:
-	return s.step == LEGS and not s.paid and capital(s) >= PRICE
-
-
-func done(s: Dictionary) -> bool:
-	return s.paid
-
-
-func _silver(amount: int) -> int:
-	return mini(3, floori(float(amount) / SILVER))
-
-
-func bonus(s: Dictionary) -> int:
-	return projected_bonus(s) if done(s) else 0
-
-
-func projected_bonus(s: Dictionary) -> int:
-	var surplus: int = s.coins if done(s) else maxi(0, capital(s) - PRICE)
-	var timely := int(s.has("river") and s.river.extra == 0)
-	return mini(3, timely + _silver(surplus))
-
-
 func can_pilot(s: Dictionary) -> bool:
 	return s.step < LEGS and PILOTS.has(s.step % 10) and s.piloted == ""
 
@@ -134,7 +80,7 @@ func pilot_amount(s: Dictionary, action: String) -> int:
 		"sound":
 			return 2 if kind in ["浅滩", "船坞"] else 1
 		"fish":
-			return int(used(s) < CAPACITY)
+			return int(used(s) < Market.capacity(s))
 	return 0
 
 
@@ -293,8 +239,8 @@ func _reason(s: Dictionary, action: Array) -> String:
 	if s.coins + action[2] < 0:
 		return "还差%d文" % (-action[2] - s.coins)
 	if action.size() >= 5 and action[4] != 0:
-		if used(s) + action[4] > CAPACITY:
-			return "需腾出%d格舱" % (used(s) + action[4] - CAPACITY)
+		if used(s) + action[4] > Market.capacity(s):
+			return "需腾出%d格舱" % (used(s) + action[4] - Market.capacity(s))
 		var n: int = s.cargo[action[3]] + action[4]
 		if n < 0:
 			return "还缺%s%d" % [action[3], -n]
@@ -419,7 +365,7 @@ func _shipyard(s: Dictionary) -> Dictionary:
 		choices.append(
 			{"label": "买下归燕号", "effect": "船资-%d" % PRICE, "available": true, "reason": ""}
 		)
-	else:
+	elif not s.get("river", {}).has("net"):
 		var row: Array = WORK[s.jobs]
 		text = "船钱还差%d文。船主肯等，先把芦叶舟留下跑几趟。码头的活儿我打听过了，你挑一个，工钱直接抵船款。" % owed
 		for i in 2:
@@ -438,7 +384,7 @@ func _shipyard(s: Dictionary) -> Dictionary:
 		"chapter": CHAPTERS[-1],
 		"chapter_number": CHAPTERS.size(),
 		"kind": "船坞",
-		"place": DOCK,
+		"place": "芦灯村船埠" if s.get("river", {}).get("net", {}).get("reverse", false) else DOCK,
 		"speaker": "阿澜",
 		"text": text,
 		"choices": choices,

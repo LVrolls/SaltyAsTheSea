@@ -6,7 +6,8 @@ const Market = preload("res://game/canal_market.gd")
 const Fair = preload("res://game/canal_fair.gd")
 const Letters = preload("res://game/canal_letters.gd")
 const Charters = preload("res://game/charters.gd")
-const BELLS := 12
+const Routes = preload("res://game/river_routes.gd")
+const BELLS := Water.BELLS
 const NIGHT := 4
 
 
@@ -82,9 +83,10 @@ static func trip(s: Dictionary, target: int) -> Dictionary:
 	):
 		return {}
 	var r: Dictionary = s.river
-	var cost := Water.cost(r.leaf, s.step % 10, target)
+	var rev: bool = r.get("net", {}).get("reverse", false)
+	var cost := Water.cost(r.leaf, s.step % 10, target, rev)
 	var arrival: int = r.clock + cost
-	var exit_time := 0 if target == 10 else Water.cost(r.leaf, target, 10)
+	var exit_time := 0 if target == 10 else Water.cost(r.leaf, target, 10, rev)
 	var due := maxi(0, arrival + exit_time - BELLS) * NIGHT
 	return {
 		"cost": cost,
@@ -101,35 +103,49 @@ static func _sail(m, s: Dictionary, target: int) -> String:
 	if plan.is_empty() or not plan.allowed:
 		return ""
 	var r: Dictionary = s.river
+	if r.has("net"):
+		if target == 10 and r.leaf != Routes.endpoint(s) and r.net.plan not in Routes.choices(s):
+			return ""
+		r.net.at_start = false
 	r.clock = plan.arrival
 	s.piloted = ""
 	if target < 10:
-		s.step = r.leaf * 10 + target
-		r.stops += 1
-		if not r.visited.has(s.step):
-			r.visited.append(s.step)
-		if r.worked.has(s.step):
-			s.piloted = "used"
-		var place: String = m.STOPS[s.step][1]
-		for order in Market.orders(s):
-			if order.to == target and not order.done:
-				if order.late:
-					return "%s已收摊。这批货还能卖给集市。" % order.title
-				if order.available:
-					return "到了%s。货齐了，点货单领 %d 文。" % [place, order.pay]
-				return "到了%s。%s" % [place, order.reason]
-		return "%s靠岸，走了 %d 刻。" % [place, plan.cost]
+		return _land(m, s, target, plan.cost)
 	s.coins -= plan.fee
 	r.fees += plan.fee
 	var money: int = s.coins - r.origin
 	var line := "过闸 · 本折现钱 %+d 文" % money
 	if plan.fee:
 		line += "（含夜航费 %d 文）" % plan.fee
+	if r.has("net"):
+		line = Routes.cross_gate(s, line.replace("本折", "本段"))
+		if s.step < 80:
+			_reach(s, s.step / 10)
+		return line
 	r.last_reach = line
 	s.step = 80 if r.extra else (r.leaf + 1) * 10
 	if s.step < 80:
 		_reach(s, s.step / 10)
 	return line
+
+
+static func _land(m, s: Dictionary, target: int, cost: int) -> String:
+	var r: Dictionary = s.river
+	s.step = r.leaf * 10 + target
+	r.stops += 1
+	if not r.visited.has(s.step):
+		r.visited.append(s.step)
+	if r.worked.has(s.step):
+		s.piloted = "used"
+	var place: String = m.STOPS[s.step][1]
+	for order in Market.orders(s):
+		if order.to == target and not order.done:
+			if order.late:
+				return "%s已收摊。这批货还能卖给集市。" % order.title
+			if order.available:
+				return "到了%s。货齐了，点货单领 %d 文。" % [place, order.pay]
+			return "到了%s。%s" % [place, order.reason]
+	return "%s靠岸，走了 %d 刻。" % [place, cost]
 
 
 static func _shipyard(m, s: Dictionary, id: String) -> String:
@@ -140,6 +156,12 @@ static func _shipyard(m, s: Dictionary, id: String) -> String:
 			s.cargo[key] = 0
 		s.paid = true
 		return "阿澜把归燕号的缆绳递给你。"
+	if r.has("net"):
+		if id == "turn":
+			var greeting := Routes.turn(s)
+			_reach(s, s.step / 10)
+			return greeting
+		return Routes.rig(s) if id == "rig" else ""
 	if m.ready(s) or not id.begins_with("extra") or not _index(id, 5, 8):
 		return ""
 	r.extra += 1
@@ -185,10 +207,17 @@ static func _local(m, s: Dictionary, id: String) -> String:
 
 static func _trade(m, s: Dictionary, id: String) -> String:
 	if id == "charter":
-		return Charters.claim(s)
+		var line := Charters.claim(s)
+		if line and s.river.has("net"):
+			s.river.net.taken.append(s.river.leaf)
+		return line
 	if id in ["batch0", "batch1"]:
 		var lot := bundle(s, Market.orders(s)[int(id[-1])])
-		if lot.is_empty() or lot.cost > s.coins or m.used(s) + lot.items.size() > m.CAPACITY:
+		if (
+			lot.is_empty()
+			or lot.cost > s.coins
+			or m.used(s) + lot.items.size() > Market.capacity(s)
+		):
 			return ""
 		for i in lot.items:
 			Market.act(s, "buy%d" % i)
@@ -206,15 +235,32 @@ static func _trade(m, s: Dictionary, id: String) -> String:
 	return ""
 
 
+static func _network(m, s: Dictionary, id: String) -> String:
+	if id.begins_with("plan") and _index(id, 4, 8):
+		var result := Routes.plan(s, int(id[-1]))
+		return "" if result == "" else "下一段 · %s。按 G 看过闸水路。" % m.CHAPTERS[s.river.net.plan]
+	if id in ["board0", "board1"]:
+		return Routes.board(s, int(id[-1]))
+	if id == "visit":
+		return Routes.Guests.visit(s)
+	return _local(m, s, id)
+
+
 static func act(m, s: Dictionary, id: String) -> String:
 	if s.paid or id.length() > 128:
 		return ""
 	var line := ""
-	if not s.has("river"):
+	if id == "network" and not s.get("river", {}).has("net"):
+		if not s.has("river"):
+			_open(s)
+		line = Routes.enroll(s)
+	elif not s.has("river"):
 		if id == "open":
 			line = _open(s)
 	elif s.step == 80:
 		line = _shipyard(m, s, id)
+	elif s.river.has("net"):
+		line = _network(m, s, id)
 	else:
 		line = _local(m, s, id)
 	if line != "":
@@ -224,8 +270,12 @@ static func act(m, s: Dictionary, id: String) -> String:
 
 
 static func ledger_name(id: String) -> String:
-	if id == "charter":
-		return "包船"
+	if id in ["visit", "board0", "board1"]:
+		return "捎客"
+	if id.begins_with("plan"):
+		return "选商路"
+	if id in ["turn", "rig", "charter", "network"]:
+		return {"turn": "返程", "rig": "扩船舱", "charter": "包船", "network": "商路簿"}[id]
 	for key in [
 		"go", "batch", "buy", "sell", "fulfil", "fair_", "letter", "work_", "deal", "extra", "pay"
 	]:

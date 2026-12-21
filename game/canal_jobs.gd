@@ -260,7 +260,7 @@ static func _sound(step: int, sheet) -> Array:
 
 static func _fish(rules, state: Dictionary, sheet, good: String) -> Array:
 	var names: Array = sheet.names
-	var room: int = Canal.CAPACITY - rules.used(state)
+	var room: int = Market.capacity(state) - rules.used(state)
 	var task := []
 	match state.step:
 		8:
@@ -316,7 +316,7 @@ static func _fish(rules, state: Dictionary, sheet, good: String) -> Array:
 			if state.has("river"):
 				for row in Market.market(state):
 					left += row.stock
-				options = Canal.CAPACITY
+				options = Market.capacity(state)
 			else:
 				left = rules.market(state)[0].stock
 			var fits := mini(left, room - 1)
@@ -357,11 +357,13 @@ static func _fish(rules, state: Dictionary, sheet, good: String) -> Array:
 				landed.cargo[good] += 1
 				silver = rules.projected_bonus(landed) if balance >= 0 else 0
 				var first := "头趟买下另奖一枚" if state.river.extra == 0 else "回运没有头趟奖"
+				if state.river.has("net"):
+					first = "你有%d枚船印，满四枚另奖一枚" % state.river.net.seals.size()
 				prompt = (
 					"捞起这箱%s，%s。买船才能领银币，余钱每满%d文换一枚，%s，最多三枚。按这笔账能领几枚？"
 					% [good, receipt, Canal.SILVER, first]
 				)
-				tip = "船款不够先不领。够了再数余钱，头趟买下才有奖。"
+				tip = "先看船款够不够，够了再数余钱和额外奖励。"
 			task = [
 				prompt,
 				"%d 枚" % silver,

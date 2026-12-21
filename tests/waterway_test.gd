@@ -1,6 +1,7 @@
 extends SceneTree
 const Table = preload("res://table.tscn")
 const Save = preload("res://game/save.gd")
+const Water = preload("res://game/waterways.gd")
 ## A fresh temporary captain. Input is routed through the same viewport as play.
 var g
 var path = "user://critic-%d-%d.save" % [OS.get_process_id(), Time.get_ticks_usec()]
@@ -71,8 +72,7 @@ func run():
 	g = Table.instantiate()
 	g.save = Save.new(path)
 	g.story.river = 3
-	# The private voyage generator sets the market seed. This captain
-	# encounters all three commissions with more than one supplier.
+	# Use the same market across cold starts and the captain's return trip.
 	g.v._rng.seed = 7187
 	root.add_child(g)
 	await process_frame
@@ -88,33 +88,31 @@ func run():
 	var r = g.river_run
 	check(not r.flying and r.state.step == 1 and r.sheet.stop == 1, "resume at the right quay")
 	check(r.state.cargo["盐"] == 2 and r.state.river.clock == 1, "cargo and time survive")
+	check(r.state.river.net.plan == 1, "planned reach saved before departure")
 	_tow()
-	for leaf in 8:
-		check(r.state.river.leaf == leaf and r.bills.size() == 2, "sheet %d" % leaf)
-		if fails:
-			break
-		for i in 2:
-			_deliver(i)
-			check(r.state.river.orders == leaf * 2 + i + 1, "one order paid")
-			if fails:
-				break
-		if fails:
-			break
-		if leaf == 0:
-			_ledger()
-		if leaf == 3:
-			var prior: Dictionary = r.state.duplicate(true)
-			key(KEY_ESCAPE)
-			check(g.modal == "" and g.story.inland(), "escape to desk")
-			key(KEY_C)
-			check(g.modal == "canal" and r.state == prior, "precise resume")
-		key(KEY_G)
-		check(r.dest == 10 and r.route.allowed, "select outlet")
-		_sail()
-		check(r.state.step == (leaf + 1) * 10, "pass lock %d" % leaf)
-		check(g.save_warning == "" and r.state.river.fees == 0, "punctual passage saved")
+	await _voyage([0, 1, 7], false)
 	var s: Dictionary = r.state
-	check(s.river.orders == 16 and g.canal.ready(s), "sixteen deliveries fund the ship")
+	check(s.step == 80 and s.river.orders == 6 and not g.canal.ready(s), "first arrival at port")
+	if not fails:
+		await process_frame
+		check(g.hud.hits.has("seals"), "physical seal collection on the receipt")
+		var receipt: Dictionary = s.duplicate(true)
+		g.act("seals")
+		await process_frame
+		check(r.page == "seals" and g.hud.hits.has("back"), "open stamp book at settlement")
+		key(KEY_N)
+		key(KEY_R)
+		key(KEY_SPACE)
+		check(
+			r.page == "seals" and s == receipt, "no departure, upgrade or payment through the book"
+		)
+		key(KEY_ESCAPE)
+		key(KEY_N)
+		check(s.river.net.reverse and s.step == 79 and s.river.net.lap == 1, "turn at the port")
+		_suggestion()
+		await _voyage([7, 3, 0], true)
+	check(s.river.net.seals == [0, 1, 7, 3], "one seal for each distinct trading region")
+	check(s.river.orders == 12 and g.canal.ready(s), "return trade funds the ship")
 	if g.canal.ready(s):
 		var change: int = g.canal.capital(s) - g.canal.PRICE
 		key(KEY_ENTER)
@@ -129,10 +127,106 @@ func run():
 	quit(int(fails > 0))
 
 
+func _suggestion():
+	var r = g.river_run
+	var here: int = r.choice
+	check(r.page == "network", "start with a choice of routes")
+	check(
+		here in range(1, 7) and r.network[here].open and here not in r.state.river.net.seen,
+		"suggest an unvisited branch"
+	)
+
+
+func _plan(leaf: int, from_gate := false):
+	var r = g.river_run
+	var s: Dictionary = r.state
+	var prior := s.duplicate(true)
+	if from_gate:
+		key(KEY_G)
+		check(r.route_pending and r.dest == -1, "an unplanned crossing asks for a region")
+	elif r.page != "network":
+		key(KEY_N)
+	check(r.page == "network" and r.network[leaf].open, "reachable region %d" % leaf)
+	g.act("region%d" % leaf)
+	check(r.choice == leaf and s == prior, "previewing a region is free")
+	if from_gate:
+		key(KEY_SPACE)
+		check(r.dest == 10 and r.sheet.next == 10 and not r.flying, "preview the pending lock")
+		key(KEY_ESCAPE)
+	else:
+		g.act("set_region")
+	check(r.page == "landing" and s.river.net.plan == leaf, "commit route to %d" % leaf)
+	check(s.step == prior.step and r.dest == -1 and not r.flying, "plan before departure")
+
+
+func _voyage(legs: Array, upstream: bool):
+	var r = g.river_run
+	var s: Dictionary = r.state
+	var paid: int = s.river.orders
+	for k in legs.size():
+		if fails:
+			return
+		var leaf: int = legs[k]
+		var next: int = legs[k + 1] if k + 1 < legs.size() else -1
+		check(s.river.leaf == leaf and r.bills.size() == 2, "sheet %d" % leaf)
+		check(s.river.net.path == legs.slice(0, k + 1), "sailed itinerary")
+		check(r.sheet.reverse == upstream, "matching chart direction")
+		var label := "出闸" if next >= 0 else ("回村" if upstream else "到港")
+		check(r.sheet.outlet_label == label and not r.sheet.itinerary.is_empty(), "local itinerary")
+		if next >= 0 and s.river.net.plan != next:
+			_plan(next, leaf == 1)
+		elif r.page == "network":
+			key(KEY_ESCAPE)
+		for i in 2:
+			_deliver(i)
+			paid += 1
+			check(s.river.orders == paid, "one order paid")
+			if fails:
+				return
+		if leaf == 0 and not upstream:
+			_ledger()
+		if leaf == 3 and upstream:
+			var prior := s.duplicate(true)
+			key(KEY_ESCAPE)
+			check(g.modal == "" and g.story.inland(), "escape to desk")
+			key(KEY_C)
+			check(g.modal == "canal" and r.state == prior, "precise resume")
+		if upstream:
+			# Let the control buttons redraw above the physical chart before
+			# picking the western ferry through the normal mouse event path.
+			await process_frame
+			var quay: Vector2 = g.desk.screen_for(r.sheet.nodes[10])
+			mouse(quay, MOUSE_BUTTON_LEFT, true)
+			mouse(quay, MOUSE_BUTTON_LEFT, false)
+		else:
+			key(KEY_G)
+		check(r.dest == 10 and r.route.allowed, "select outlet")
+		if fails:
+			return
+		var cost := Water.cost(leaf, s.step % 10, 10, upstream)
+		check(r.route.cost == cost and r.sheet.next == 10, "printed route matches the quote")
+		var entry := 9 if upstream else 0
+		_sail(80 if next < 0 else next * 10 + entry)
+		check(g.save_warning == "" and s.river.fees == 0, "punctual passage saved")
+
+
 func _opening():
 	var r = g.river_run
 	var s: Dictionary = r.state
 	var prior := s.duplicate(true)
+	_suggestion()
+	var offered: int = r.choice
+	key(KEY_RIGHT)
+	var selected: int = r.choice
+	check(selected != offered and r.network[selected].open and s == prior, "cycle through routes")
+	key(KEY_P)
+	check(r.page == "manifest" and r.can_board, "passengers at departure")
+	key(KEY_ESCAPE)
+	check(r.page == "network" and r.choice == selected and s == prior, "return to the same route")
+	g.act("back")
+	check(r.page == "landing" and s == prior, "explore the landing before choosing")
+	_plan(1)
+	prior = s.duplicate(true)
 	key(KEY_L)
 	check(r.page == "letter" and 1 in r.letter.targets, "letter names a reachable correspondent")
 	key(KEY_ESCAPE)
@@ -169,7 +263,7 @@ func _opening():
 	key(KEY_SPACE)
 	check(r.flying and s.step == 1, "departure commits destination")
 	prior = s.duplicate(true)
-	for code in [KEY_1, KEY_R, KEY_E, KEY_T, KEY_L, KEY_J, KEY_G]:
+	for code in [KEY_1, KEY_R, KEY_E, KEY_T, KEY_L, KEY_J, KEY_G, KEY_N, KEY_P]:
 		key(code)
 	mouse(boat, MOUSE_BUTTON_LEFT, true)
 	mouse(boat, MOUSE_BUTTON_LEFT, false)
@@ -191,10 +285,9 @@ func _tow():
 	check(r.page == "landing" and not g.canal.can_pilot(r.state), "tow paid once")
 
 
-func _sail():
+func _sail(arrival := -1):
 	var r = g.river_run
-	var target: int = r.dest
-	var step: int = r.state.river.leaf * 10 + target
+	var step: int = r.state.river.leaf * 10 + r.dest if arrival < 0 else arrival
 	key(KEY_SPACE)
 	check(r.flying and r.state.step == step, "set off for %d" % step)
 	key(KEY_SPACE)
@@ -262,6 +355,8 @@ func at_sea():
 	check(ports >= 90, "supply network")
 	key(KEY_C)
 	check(g.modal == "canal" and g.story.canal.step == 0, "return to canal")
+	check(g.river_run.page == "network", "new journey opens the river map")
+	key(KEY_ESCAPE)
 	g.act("goto1")
 	key(KEY_SPACE)
 	key(KEY_SPACE)

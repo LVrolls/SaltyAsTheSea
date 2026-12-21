@@ -42,7 +42,7 @@ static func _reason(s: Dictionary, a: Dictionary) -> String:
 	if s.coins + a.coins < 0:
 		return "还差%d文" % (-a.coins - s.coins)
 	if a.space:
-		var room := Market.CAPACITY
+		var room := Market.capacity(s)
 		for n in s.cargo.values():
 			room -= n
 		if room < a.space:
@@ -359,11 +359,34 @@ static func _last_boat(s: Dictionary, m: Dictionary) -> Dictionary:
 
 static func ending(s: Dictionary) -> String:
 	var m: Dictionary = s.river.story
+	var n: Dictionary = s.river.get("net", {})
+	if n.get("reverse", false):
+		return _homecoming(m, n.path)
 	if m.get("served") == "home":
 		return _home(m)
 	if m.get("served") == "quay":
 		return _soup(m)
 	return _missed(m)
+
+
+static func _homecoming(m: Dictionary, path: Array) -> String:
+	if m.get("served") == "home":
+		return "锅巴巷的灶火还亮着。严大娘拿筷子敲了敲第五只碗。「船老大，来吃饭。」"
+	if m.get("served") == "quay":
+		return "埠头支了口大锅。小满指着排长队的街坊，「五更市那锅粥，咱们也学会了。」"
+	if m.has("bowl"):
+		return "小满接过碗，翻过来看碗底的鱼。「下回过窑口，问问九娘还缺不缺徒弟。」"
+	return _village(path)
+
+
+static func _village(path: Array) -> String:
+	if 1 in path or 2 in path:
+		return "一靠岸就有人来问窑口的价。葛嫂没吭声，把一摞新碗扣在摊上，挨个敲给他们听。"
+	if 3 in path or 4 in path:
+		return "河堤上几个孩子围着空箩筐唱戏。锣是锅盖，台上演的是你的船过闸。"
+	if 5 in path or 6 in path:
+		return "芦灯村的渡船换了根新缆绳。纪伯喊你上岸搭把手。你还没答应，他先往你手里塞了只热馒头。"
+	return "芦灯村起雾了。纪伯提着灯站在堤脚，等你把船拴稳才吹灭灯芯。"
 
 
 static func _home(m: Dictionary) -> String:
