@@ -40,6 +40,9 @@ var chart := Chart.new()
 var desk := Desk.new()
 var hud := Hud.new()
 var hand := Hand.new()
+var rack := preload("res://game/chart_rack.gd").new()
+var manuscript := preload("res://ui/heirloom.gd").new()
+var pilotage := preload("res://ui/pilotage.gd").new()
 var folio := preload("res://game/folio.gd").new()
 var printshop := preload("res://game/printshop.gd").new()
 var ruler := preload("res://game/ruler.gd").new()
@@ -97,11 +100,22 @@ func _ready() -> void:
 		desk.watch.soft = prefs.get("soft_light", false)
 		message = str(prefs.get("message", WELCOME))
 		story.restore(prefs.get("story", {}))
+		# Old system messages named the size of the atlas. Keep personal notes intact.
+		if message == "九海航约已完成 · 继续绘制九张海图":
+			message = story.objective()
+		const RECEIPT := "边港收到了补给，九海航约已盖印。"
+		const DELIVERED := "边港收到了补给，航约已盖印。"
+		if v.note == RECEIPT:
+			v.note = DELIVERED
+		for i in story.logbook.size():
+			if story.logbook[i].ends_with(RECEIPT):
+				story.logbook[i] = story.logbook[i].trim_suffix(RECEIPT) + DELIVERED
 		chart.official = story.licensed and prefs.get("official") == true
 		if prefs.has("view_center"):
 			chart.focus_on(prefs.view_center, prefs.zoom)
 		elif not story.inland():
 			chart.focus_on(chart.marker)
+	chart.bound = story.bound
 	if story.inland():
 		chart.marker = Chart.RIVER[story.river]
 		chart.page = Vector2i.ZERO
@@ -154,6 +168,8 @@ func _ready() -> void:
 	printshop.setup(self)
 	add_child(folio)
 	folio.setup(chart, hud)
+	add_child(rack)
+	rack.setup(self)
 	add_child(yard)
 	add_child(pieces)
 	pieces.setup(self)
@@ -363,12 +379,20 @@ func can_pause() -> bool:
 		and not travelling
 		and not previewing
 		and not _panning
+		and not rack.dragging
 		and _drag == -1
 		and chart.draft.is_empty()
 		and hand.held < 0
 		and not _right_down
 		and pieces._kind == -1
-		and (modal == "" or (modal == "canal" and river_run.holding == ""))
+		and (
+			modal == ""
+			or (
+				modal == "canal"
+				and river_run.holding == ""
+				and not river_run.heirloom.press.is_finite()
+			)
+		)
 	)
 
 
@@ -377,6 +401,13 @@ func _pause() -> void:
 		get_viewport().set_input_as_handled()
 		hud.clear_hover()
 		menu_requested.emit()
+
+
+func take_scroll(event: InputEvent) -> bool:
+	var index := rack.input(self, event)
+	if index >= 0:
+		act("scroll%d" % index)
+	return index != -1
 
 
 func _input(event: InputEvent) -> void:
@@ -391,6 +422,13 @@ func _input(event: InputEvent) -> void:
 		return
 	if modal == "canal":
 		river_run.input(event)
+		return
+	if modal == "atlas":
+		if manuscript.input(self, event):
+			_shut_charts()
+		return
+	if modal == "pilotage":
+		pilotage.input(self, event)
 		return
 	if modal == "shore":
 		shore.input(event)
@@ -450,6 +488,16 @@ func _input(event: InputEvent) -> void:
 	if modal == "measure":
 		ruler.input(event)
 		return
+	if (
+		modal == ""
+		and not hidden_ui
+		and not _right_down
+		and _drag == -1
+		and pieces._kind == -1
+		and chart.draft.is_empty()
+		and take_scroll(event)
+	):
+		return
 	if pieces.input(event):
 		return
 	if modal == "ship" and yard.handle(event, self):
@@ -457,10 +505,10 @@ func _input(event: InputEvent) -> void:
 	if modal == "exchange" and exchange.handle(event):
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_M and modal in ["atlas", "print"]:
+		if event.keycode == KEY_I and modal == "crossing":
+			act("pilotage")
+		elif event.keycode == KEY_M and modal == "print":
 			act("back")
-		elif modal == "print" and event.keycode in [KEY_LEFT, KEY_RIGHT]:
-			act("leaf_prev" if event.keycode == KEY_LEFT else "leaf_next")
 		elif (
 			modal == "journal"
 			and event.keycode in [KEY_R, KEY_P]
@@ -501,6 +549,8 @@ func _input(event: InputEvent) -> void:
 			return
 		elif event.keycode == KEY_C:
 			act("canal")
+		elif event.keycode == KEY_I:
+			act("pilotage")
 		elif event.keycode == KEY_S:
 			act("shore")
 		elif (
@@ -726,6 +776,12 @@ func _release_look() -> void:
 			act("tool4" if modal == "" else "back")
 
 
+func _exit_tree() -> void:
+	# A captain may return to the title with the reading copy still on the desk.
+	manuscript.close()
+	river_run.heirloom.close()
+
+
 func _notification(what: int) -> void:
 	if (
 		what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT]
@@ -739,6 +795,11 @@ func _notification(what: int) -> void:
 		Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 		if modal == "canal":
 			river_run.cancel_chip()
+			river_run.heirloom.cancel()
+		if modal == "atlas":
+			manuscript.cancel()
+		if modal == "pilotage":
+			pilotage.cancel_drag(self)
 		if modal == "trial":
 			trial.cancel_drag()
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
@@ -1055,6 +1116,7 @@ func _play(index: int) -> void:
 	action_result = "" if survey else v.note
 	if survey:
 		story.sight = nav.survey(crew == 0)
+		story.soundings(nav.region_id())
 		var added := story.record_survey(nav.sightings)
 		message = "测得「%s」· 已交星图馆存证。" % added if added != "" else "观测已写入航海日志。"
 		story.note("观测 · " + story.sight + (" · " + added if added != "" else ""))
@@ -1151,7 +1213,7 @@ func _conclude() -> void:
 		story.licensed = true
 		chart.official = true
 		chart.whole_page(Vector2i.ZERO)
-		message = "第二章 · 边海来信。可在图册切换正本与手稿。"
+		message = "白帆海正本已送到。展开图卷可对照手稿。"
 		story.note(message)
 		sound.play("dock")
 		set_view(true)
@@ -1164,6 +1226,12 @@ func act(id: String) -> void:
 		return
 	if modal == "canal":
 		river_run.action(id)
+		return
+	if modal in ["atlas", "print"]:
+		_folio_action(id)
+		return
+	if modal == "pilotage" or (id == "pilotage" and modal in ["", "crossing"]):
+		pilotage.action(self, id)
 		return
 	if modal == "shore":
 		shore.action(id)
@@ -1220,7 +1288,10 @@ func act(id: String) -> void:
 		_deck_action(id)
 		return
 	flight.stop()
-	if modal in ["print", "atlas"] and _folio_action(id):
+	if id == "atlas" and modal in ["crossing", "charter"]:
+		modal = ""
+	if id == "atlas" or id.match("scroll?"):
+		_open_charts(id)
 		return
 	if modal == "stamp":
 		printshop.action(id)
@@ -1335,15 +1406,6 @@ func act(id: String) -> void:
 			else:
 				_take_river()
 				return
-		"atlas":
-			if _drag != -1 or not chart.draft.is_empty():
-				return
-			folio.open()
-			modal = "atlas"
-			hud.clear_hover()
-			_refresh(false)
-			sound.play("draw")
-			return
 		"journal", "people":
 			if story.inland():
 				return
@@ -1490,13 +1552,7 @@ func act(id: String) -> void:
 			tool = 0
 			message = story.objective()
 		_:
-			if id.begins_with("page"):
-				var n := int(id[-1])
-				if n in range(9):
-					chart.whole_page(Vector2i(n % 3 - 1, n / 3 - 1))
-					modal = ""
-					set_view(true)
-			elif id.begins_with("npc"):
+			if id.begins_with("npc"):
 				_talk(int(id[-1]))
 			elif id.begins_with("tool"):
 				_set_tool(int(id.substr(4)))
@@ -1722,11 +1778,14 @@ func _depart(fast: bool) -> void:
 	)
 	for i in range(1, nav.sightings.size()):
 		story.note("沿途 · " + str(nav.sightings[i].clue))
-	if story.reach(nav.region_id()):
-		story.note("外海来信 · 新添一枚航历印记，累计 %d 片外海。" % story.oceans.size())
+	var new_sea := story.reach(nav.region_id())
+	if new_sea:
+		story.note("船头捞起一只信筒。封蜡上印着一座灯塔。")
 	_undo.clear()
 	tool = 7 if story.pending else 2
 	message = "红叉是原目标。根据线索点图摆船。" if story.pending else v.note
+	if new_sea and story.pending:
+		message = "驶入陌生海域。拆开引水笺  I"
 	_animate(
 		false, fast, clampf(1.65 + (nav.distance - start) * 1.05, 2., 5.) * (.40 if fast else 1.)
 	)
@@ -1826,58 +1885,68 @@ func _tick(dt: float) -> void:
 		flight.arrive(deck.current(v, nav.hint))
 
 
-func _folio_action(id: String) -> bool:
+func _open_charts(id: String) -> void:
+	if (
+		modal != ""
+		or _drag != -1
+		or _panning
+		or _right_down
+		or hidden_ui
+		or hand.held >= 0
+		or not chart.draft.is_empty()
+		or rack.dragging
+	):
+		return
+	var index := -1
+	if id != "atlas":
+		if id[-1] not in "012345678" or int(id[-1]) not in story.rolls:
+			return
+		index = int(id[-1])
+	modal = "atlas"
+	rack.animate(index if index >= 0 else 4)
+	manuscript.open(self, index)
+	hud.clear_hover()
+	_refresh(false)
+
+
+func _shut_charts() -> void:
+	var working := manuscript.use_id
+	var printing := manuscript.print_id
+	manuscript.close()
+	rack.cancel()
+	hud.clear_hover()
+	modal = ""
+	if printing in story.bound and folio.open_print(printing):
+		modal = "print"
+	elif not story.inland() and working in story.bound:
+		# Move the paper under the lens, never the pawn or the planned route.
+		chart.whole_page(folio.sheet(working))
+		set_view(true)
+		_checkpoint()
+		return
+	_refresh(false)
+	sound.play("draw")
+
+
+func _folio_action(id: String) -> void:
 	if modal == "print":
 		match id:
 			"back":
-				modal = "atlas"
-				folio.overview()
-			"leaf_prev", "leaf_next":
-				folio.preview(-1 if id == "leaf_prev" else 1)
-			"leaf_open":
-				var target := folio.index(folio.selected)
+				var index := folio.index(folio.selected)
 				folio.clear()
 				modal = ""
-				if story.inland():
-					hud.clear_hover()
-					_refresh(false)
-					sound.play("draw")
-				else:
-					act("page%d" % target)
-				return true
+				_open_charts("scroll%d" % index)
 			"leaf_save", "leaf_all":
 				folio.save_print(id == "leaf_all")
-				return true
 			"leaf_folder":
 				folio.reveal()
-				return true
-			_:
-				return true
-	elif id == "folio_view" or (story.inland() and id.begins_with("page")):
-		if id.begins_with("page"):
-			folio.selected = folio.sheet(int(id[-1]))
-		modal = "print"
-		folio.preview()
-	elif id == "back":
-		folio.clear()
+	elif (
+		not story.inland() and (id in ["find", "estuary"] or (id == "official" and story.licensed))
+	):
+		manuscript.close()
+		rack.cancel()
 		modal = ""
 		hud.clear_hover()
-		_refresh(false)
-		sound.play("draw")
-		return true
-	elif (
-		not story.inland()
-		and (
-			id.begins_with("page")
-			or id in ["find", "estuary"]
-			or (id == "official" and story.licensed)
-		)
-	):
-		folio.clear()
-		return false
-	else:
-		return true
-	hud.clear_hover()
-	hud.queue_redraw()
-	sound.play("draw")
-	return true
+		act(id)
+	elif manuscript.action(self, id):
+		_shut_charts()

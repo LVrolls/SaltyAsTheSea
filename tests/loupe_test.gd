@@ -382,7 +382,7 @@ func _prepare_chart() -> void:
 
 
 func _pages() -> void:
-	await _choose("atlas")
+	await _choose("scroll4")
 	await _key(KEY_L)
 	_check(game.modal == "atlas", "loupe cannot replace another open case")
 	await _choose("estuary")
@@ -390,8 +390,9 @@ func _pages() -> void:
 	await _enter(["ship", "pin", "mark"], Vector2.INF, true)
 	await _click(CENTER, MOUSE_BUTTON_RIGHT)
 	_closed("estuary inset")
-	await _choose("atlas")
-	await _choose("page5")
+	game.chart.focus_on(game.Atlas.center(Vector2i.RIGHT), game.Chart.MIN_ZOOM)
+	game._refresh(false)
+	await _redraw()
 	game.desk.set_focus(true, false)
 	await _enter(["paper"])
 	await _key(KEY_RIGHT)
@@ -403,8 +404,8 @@ func _pages() -> void:
 	await _enter(["pin"])
 	await _key(KEY_L)
 	_closed("east sheet with one counter")
-	await _choose("atlas")
-	await _choose("page4")
+	await _choose("scroll4")
+	await _click(game.manuscript.sheet_rect(4).get_center())
 	game.desk.set_focus(true, false)
 	await _choose("tool0")
 

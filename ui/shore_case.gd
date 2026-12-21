@@ -8,6 +8,7 @@ var response := ""
 var question := ""
 var leaf := 0
 var directions: Array[String] = []
+var tickets: Array[Dictionary] = []
 var asking := false
 var _g
 
@@ -22,7 +23,8 @@ func open(g) -> void:
 	var port: String = g.nav.port
 	if port == "":
 		port = g.story.supplied.back() if not g.story.supplied.is_empty() else "白帆港"
-	directions = sailings(port)
+	tickets = _notices(port)
+	directions = _lines(tickets)
 	for sight in g.nav.sightings:
 		if (
 			(sight.name != "白帆港" or g.nav.port == sight.name)
@@ -39,9 +41,20 @@ func open(g) -> void:
 # Port-to-port directions from pilots, never offsets from the actual boat.
 # A player can only ask at the most recent port of call, or their home port.
 static func sailings(port: String) -> Array[String]:
+	return _lines(_notices(port))
+
+
+static func _lines(notices: Array[Dictionary]) -> Array[String]:
+	var result: Array[String] = []
+	for notice in notices:
+		result.append(notice.line)
+	return result
+
+
+static func _notices(port: String) -> Array[Dictionary]:
 	const Atlas = preload("res://game/atlas.gd")
 	var at := Atlas.site(port)
-	var results: Array[String] = []
+	var results: Array[Dictionary] = []
 	if at.is_empty() or at.type != "port":
 		return results
 	var options: Array[Dictionary] = []
@@ -54,13 +67,27 @@ static func sailings(port: String) -> Array[String]:
 	options.sort_custom(func(a, b): return a.delta.length_squared() < b.delta.length_squared())
 	for site in options:
 		var words := PackedStringArray()
+		var lengths: Array[int] = []
 		for axis in 2:
 			var value: float = site.delta[axis]
 			if absf(value) < .5:
 				continue
 			var compass: String = ["东", "南"][axis] if value > 0 else ["西", "北"][axis]
-			words.append("往%s约%d里" % [compass, maxi(1, roundi(absf(value)))])
-		results.append("%s出港，%s，到%s。" % [port, "，再".join(words), site.name])
+			var miles := maxi(1, roundi(absf(value)))
+			words.append("往%s约%d里" % [compass, miles])
+			if miles > 3 and not lengths.has(miles):
+				lengths.append(miles)
+		(
+			results
+			. append(
+				{
+					"from": port,
+					"lengths": lengths,
+					"to": site.name,
+					"line": "%s出港，%s，到%s。" % [port, "，再".join(words), site.name],
+				}
+			)
+		)
 	return results
 
 
@@ -74,6 +101,16 @@ func action(id: String) -> void:
 	if id in ["shore_prev", "shore_next"] and names.size() > 1:
 		active = posmod(active + (-1 if id == "shore_prev" else 1), names.size())
 		response = ""
+	elif id in ["take_course0", "take_course1", "take_course2"] and asking and tickets:
+		var n := posmod(leaf, ceili(tickets.size() / 3.)) * 3 + int(id[-1])
+		if n >= tickets.size():
+			return
+		# Only the signed directions cross to the ruler. No coordinates or fixes.
+		_g.modal = ""
+		_g.hud.hits.clear()
+		_g.hud.clear_hover()
+		_g.ruler.open(false, tickets[n])
+		return
 	elif id == "ask" and not directions.is_empty():
 		asking = not asking
 		leaf = 0
@@ -132,7 +169,7 @@ func draw(h) -> void:
 		kind, 3
 	)
 	h.draw_texture_rect(Cut.FILES[cut], Rect2(258, 302, 228, 228), false, tint)
-	var body: String = "海面上没有船来。问问船工，上个港口都有哪些航线。" if data.is_empty() else data.body
+	var body: String = "瞭望台没看见岸。找船工问问路。" if data.is_empty() else data.body
 	h._wrap(536, 321, body if response.is_empty() else question, 24, h.INK, 799)
 	if response != "":
 		var clue := response.get_slice("\n", 1)
@@ -175,7 +212,17 @@ func draw(h) -> void:
 		var count := ceili(leads.size() / 3.)
 		var first := posmod(leaf, count) * 3
 		for i in range(first, mini(first + 3, leads.size())):
-			h._type(248, 705 + 44 * (i - first), leads[i], 21, h.INK, 1103)
+			var y := 705 + 46 * (i - first)
+			h._type(248, y, leads[i], 21, h.INK, 882 if asking else 1103)
+			if asking:
+				h._button(
+					"take_course%d" % (i - first),
+					Rect2(1158, y - 28, 195, 39),
+					"带去量图",
+					true,
+					"chosen",
+					17
+				)
 		if count > 1:
 			h._button(
 				"leads",

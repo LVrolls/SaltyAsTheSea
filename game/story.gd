@@ -3,6 +3,7 @@ extends RefCounted
 const Atlas = preload("res://game/atlas.gd")
 const Canal = preload("res://game/canal.gd")
 const Archipelago = preload("res://game/archipelago.gd")
+const Pilotage = preload("res://game/pilotage.gd")
 const STOPS := ["芦灯渔村", "柳堤", "旧水闸", "白帆港"]
 const HULLS := ["芦叶舟", "归燕号", "观潮号"]
 const MILES := [0., 2.5, 3.25]
@@ -23,6 +24,10 @@ var river := 0
 var briefed := false
 var ship := 0
 var oceans: Array[int] = []
+var rolls: Array[int] = [4]
+var bound: Array[int] = [4]
+var reports: Array[int] = []
+var lights: Dictionary = {}
 var samples: Array[String] = []
 var landfall := false
 var licensed := false
@@ -38,14 +43,36 @@ func inland() -> bool:
 
 
 func reach(id: Vector2i) -> bool:
-	if id == Vector2i.ZERO:
+	if id == Vector2i.ZERO or id.x not in range(-1, 2) or id.y not in range(-1, 2):
 		return false
-	var key := (id.y + 1) * 3 + id.x + 1
+	var key := Pilotage.Folio.index(id)
 	if oceans.has(key):
 		return false
 	oceans.append(key)
 	if oceans.size() == 1:
 		first_crossing = true
+	return true
+
+
+func has_letters() -> bool:
+	return oceans.any(func(id): return Pilotage.eligible(self, id))
+
+
+func soundings(id: Vector2i) -> bool:
+	if id.x not in range(-1, 2) or id.y not in range(-1, 2):
+		return false
+	var key := Pilotage.Folio.index(id)
+	if key in reports or not Pilotage.eligible(self, key):
+		return false
+	reports.append(key)
+	note("引水笺 · 记下%s的水文，登岸捎一句口信就能换图。" % Atlas.title(id))
+	return true
+
+
+func stitch(id: int) -> bool:
+	if id not in rolls or not Pilotage.adjacent(id, bound):
+		return false
+	bound.append(id)
 	return true
 
 
@@ -105,23 +132,28 @@ func unload(id: Vector2i, cargo: int) -> String:
 	landfall = true
 	if licensed and not final_delivery and Atlas.danger(id) >= 1.5 and cargo >= 2:
 		final_delivery = true
-		return "边港收到了补给，九海航约已盖印。"
+		return "边港收到了补给，航约已盖印。"
 	return "取得外海港印。"
 
 
 func objective() -> String:
 	if final_delivery:
-		return "九海航约已完成 · 继续绘制九张海图"
+		return "边港航约已完成 · 凭引水笺换图" if has_letters() else "边港航约已完成 · 继续绘制海图"
 	if licensed:
-		return "第二章 · 带两份货物到任一角海港卸货"
+		return "第二章 · 带两份货去东南的黑石港卸货"
 	if oceans.is_empty():
-		return "去外海 · 向北或南越过 16 里"
+		return "向北或南驶入外海，留意引水笺"
 	if can_claim():
 		return "与弥拉交谈，领取白帆海正本"
-	return (
-		"外海 %d/2   测绘 %d/3   港印 %d/1"
-		% [mini(oceans.size(), 2), mini(samples.size(), 3), int(landfall)]
-	)
+	return "拆开引水笺，替阿澜校灯换图" if has_letters() else _curator_hint()
+
+
+func _curator_hint() -> String:
+	if not landfall:
+		return "星图馆要一枚港印，带货去外港卸货"
+	if samples.size() < 3:
+		return "星图馆还缺 %d 处白帆海的测绘记录" % (3 - samples.size())
+	return "再到一片陌生海域，替星图馆添一枚航历印"
 
 
 func conversation(who: int, v) -> Array:
@@ -131,7 +163,7 @@ func conversation(who: int, v) -> Array:
 		0:
 			return ["一盏不灭的灯", "退潮时贴着船板听，能听见钟响。沉钟礁在白帆港西北两里多。", "记下了"]
 		1:
-			return ["风里有盐", "去北星海，朝北走过十六里。往南一样远就是暖潮海。靠岸记得测绘，弥拉收手稿。", "回到桌前"]
+			return ["风里有盐", "朝北或朝南出海，过了纸边留心引水笺。帮我校灯，或带回当地的测绘稿和岸上口信，我就给你图卷。", "回到桌前"]
 		2:
 			if ship == 2:
 				return ["观潮号", "观潮号多四格舱，能多带两份吃的。一趟最远三又四分之一里。", "多谢了"]
@@ -144,9 +176,9 @@ func conversation(who: int, v) -> Array:
 
 func _curator() -> Array:
 	if final_delivery:
-		return ["航约上的第九道印", "九海航约签了。你那张手稿还卖吗？我想看看正本上漏了什么。", "继续探索"]
+		return ["航约上的印", "边港航约签了。你那张手稿还卖吗？我想看看正本上漏了什么。", "继续探索"]
 	if licensed:
-		return ["边海来信", "正本已经装入图册，随时可以对照手稿。四角海域的边港急需补给，带至少两份货物，去任一座边港卸货。", "接受航约"]
+		return ["边海来信", "摊开白帆海图卷，正本就能和手稿对照了。边港缺粮，往东南的黑石港捎两份货吧。", "接受航约"]
 	if can_claim():
 		return ["星图馆的火漆", "字都被海水泡花了……港印倒还清楚。拿好，白帆海正本。", "领取正本"]
 	return ["绘图人的凭据", "两片外海的航历，一张外港卸货单，另加三处白帆海的测绘记录。母港不算。", "继续收集"]
@@ -162,6 +194,10 @@ func pack() -> Dictionary:
 		"briefed": briefed,
 		"ship": ship,
 		"oceans": oceans,
+		"rolls": rolls.duplicate(),
+		"bound": bound.duplicate(),
+		"reports": reports.duplicate(),
+		"lights": lights.duplicate(),
 		"samples": samples,
 		"landfall": landfall,
 		"licensed": licensed,
@@ -223,9 +259,8 @@ static func _valid_records(p: Dictionary) -> bool:
 	for key in ["oceans", "samples", "log"]:
 		if not p.get(key) is Array:
 			return false
-	for id in p.oceans:
-		if not id is int or id not in range(9) or id == 4:
-			return false
+	if not Pilotage.valid(p):
+		return false
 	for entries in [p.samples, p.log]:
 		for item in entries:
 			if not item is String:
@@ -249,6 +284,10 @@ func restore(p: Dictionary) -> void:
 	pending = p.pending
 	first_crossing = p.crossing
 	oceans.assign(p.oceans)
+	rolls.assign(p.get("rolls", [4]))
+	bound.assign(p.get("bound", [4]))
+	reports.assign(p.get("reports", []))
+	lights = p.get("lights", {}).duplicate()
 	samples.assign(p.samples)
 	logbook.assign(p.log)
 	sight = p.sight

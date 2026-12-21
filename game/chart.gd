@@ -54,6 +54,29 @@ func _ready() -> void:
 	_background.add_child(_island)
 
 
+# A joined manuscript has one compass. Continue the home plate's rays
+# across all the other sheets, below their permanent ink. Both the press
+# and the joining table call this after mounting the paper in its viewport.
+func spread() -> void:
+	if page != Vector2i.ZERO and _winds.draw.is_connected(_winds._rhumbs):
+		_winds.draw.disconnect(_winds._rhumbs)
+		_winds.draw.connect(_extend_rhumbs.bind(_winds))
+		_winds.queue_redraw()
+
+
+static func _extend_rhumbs(art: Art) -> void:
+	var hub := art._rose_box().get_center()
+	art._grid(AREA)
+	for center in [hub, 2. * ORIGIN - hub]:
+		var p: Vector2 = center - Vector2(art.page) * AREA.size
+		for i in 16:
+			var v := Vector2.from_angle(TAU * i / 16.)
+			var line := art._clip(p, p + v * 2700.)
+			if not line.is_empty():
+				var color := Color(INDIGO, .21) if i % 2 == 0 else Color(VERMILION, .23)
+				art.draw_line(line[0], line[1], color, 1.1, true)
+
+
 func record(_sights: Array[Dictionary]) -> void:
 	pass
 
@@ -62,9 +85,9 @@ func snap_waypoint(p: Vector2, grid := true) -> Vector2:
 	if not p.is_finite():
 		return p
 	var candidates: Array[Vector2] = []
-	if tutorial >= 0:
+	if tutorial >= 0 and known(Vector2i.ZERO):
 		candidates.assign(RIVER)
-	else:
+	elif known(Vector2i.ZERO):
 		candidates.append(Vector2.ZERO)
 		if official:
 			for site in Atlas.public_sites(Vector2i.ZERO):
@@ -73,7 +96,7 @@ func snap_waypoint(p: Vector2, grid := true) -> Vector2:
 		candidates.append(pin.pos)
 	for mark in marks:
 		candidates.append(mark.pos)
-	var result := p.snapped(Vector2(0.05, 0.05)) if grid else p
+	var result := p.snapped(Vector2(.05, .05)) if grid and known(Atlas.page(p)) else p
 	result = result.clamp(point(AREA.position), point(AREA.end))
 	# Keep a usable pickup radius at each scale. A small symbol on a wide
 	# chart must not pull the end of a short passage several miles off course.
@@ -83,26 +106,6 @@ func snap_waypoint(p: Vector2, grid := true) -> Vector2:
 			result = site
 			nearest = p.distance_to(site)
 	return result
-
-
-# Clip each segment against the four borders, including lines which enter and
-# leave the sheet without either endpoint on it. Do not join separate strokes.
-func _clip(a: Vector2, b: Vector2) -> PackedVector2Array:
-	var d := b - a
-	var lo := 0.0
-	var hi := 1.0
-	for axis in 2:
-		if is_zero_approx(d[axis]):
-			if a[axis] < AREA.position[axis] or a[axis] > AREA.end[axis]:
-				return []
-			continue
-		var first := (AREA.position[axis] - a[axis]) / d[axis]
-		var last := (AREA.end[axis] - a[axis]) / d[axis]
-		lo = maxf(lo, minf(first, last))
-		hi = minf(hi, maxf(first, last))
-		if lo >= hi:
-			return []
-	return [a + d * lo, a + d * hi]
 
 
 func _ink_run(run: PackedVector2Array, tint: Color, width: float, quill: bool) -> void:
@@ -289,7 +292,10 @@ func _show_coast() -> void:
 		_island.scale = Vector2.ONE * magnification
 		_island.queue_redraw()
 	var coast := Rect2(origin - Vector2(223, 67) * magnification, Vector2(236, 167) * magnification)
-	_island.visible = AREA.intersects(coast)
+	_island.visible = known(Vector2i.ZERO) and AREA.intersects(coast)
+	if _winds._ruled != _ruled:
+		_winds._ruled = _ruled
+		_winds.queue_redraw()
 	if _winds.view_center != view_center or _winds.magnification != magnification:
 		_winds.focus_on(view_center, magnification)
 	if _island.visible:
@@ -299,6 +305,8 @@ func _show_coast() -> void:
 
 
 func _home_visible() -> bool:
+	if not known(Vector2i.ZERO):
+		return false
 	var half := AREA.size * .5 / pixels_per_mile()
 	return Rect2(-Atlas.SIZE * .5, Atlas.SIZE).intersects(Rect2(view_center - half, half * 2.))
 
@@ -355,7 +363,10 @@ func _site_caption(entry: Dictionary, occupied: Array[Rect2]) -> void:
 	offsets.append_array([Vector2(.65, -1), Vector2(-.65, -1), Vector2(.65, 1), Vector2(-.65, 1)])
 	for side in offsets:
 		var box := Rect2(entry.p + gap * side - dims * .5, dims)
-		if not AREA.encloses(box) or occupied.any(func(rect: Rect2): return rect.intersects(box)):
+		if (
+			not _ruled.any(func(rect: Rect2): return rect.encloses(box))
+			or occupied.any(func(rect: Rect2): return rect.intersects(box))
+		):
 			continue
 		occupied.append(box)
 		var tint := RUST if entry.port and entry.name != "白帆港" else TEAL
@@ -367,45 +378,74 @@ func _site_caption(entry: Dictionary, occupied: Array[Rect2]) -> void:
 		break
 
 
-# The join belongs to the paper. Labels are determined entirely by which
-# two sheets are spread across the desk, even if the boat is elsewhere.
-func _joins() -> void:
-	for axis in 2:
-		for side in [-1, 1]:
-			var world := view_center
-			world[axis] = Atlas.SIZE[axis] * .5 * side
-			var pos := pixel(world)
-			if pos[axis] < AREA.position[axis] + 3 or pos[axis] > AREA.end[axis] - 3:
+# Stop at the end of each bound edge. A line across a whole junction
+# would give away the layout of neighbouring sheets still out of sight.
+func _joins(windows: Dictionary[Vector2i, Rect2]) -> void:
+	for id in windows:
+		if not known(id):
+			continue
+		var box := windows[id]
+		for step in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]:
+			var other: Vector2i = id + step
+			if not windows.has(other):
 				continue
-			var offset := Vector2.RIGHT if axis == 0 else Vector2.DOWN
-			var span := offset.orthogonal() * AREA.size[1 - axis] * .5
-			draw_line(
-				pos - span - offset * 1.8, pos + span - offset * 1.8, Color("5e341a33"), 3., true
-			)
-			draw_line(
-				pos - span + offset * 1.7, pos + span + offset * 1.7, Color("fff4cd85"), 2., true
-			)
-			draw_dashed_line(pos - span, pos + span, Color("86351a99"), 1.35, 7., true, true)
-			for way in [-1, 1]:
-				var at: Vector2 = pos + offset * way * (55. if axis == 0 else 17.)
-				at += Vector2(0., 144.) if axis == 0 else Vector2(-288., 5.)
-				if not AREA.grow_individual(-45., -18., -45., -5.).has_point(at):
-					continue
-				var name := Atlas.title(Atlas.page(world + offset * way))
-				_label(at, name, 17, VERMILION, 88, true)
+			var normal := Vector2(step)
+			var edge := box.get_center() + normal * box.size * .5
+			var span := normal.orthogonal() * box.size * .5
+			if not known(other):
+				_deckle(_to_margin(box), normal)
+			elif step == Vector2i.RIGHT or step == Vector2i.DOWN:
+				_binding(edge - span, edge + span, normal)
+
+
+func _deckle(box: Rect2, normal: Vector2) -> void:
+	# A ragged raised lip casts a narrow, uneven shadow on the loose paper.
+	var along := normal.orthogonal().abs()
+	var span := box.size.dot(along)
+	var base := box.get_center() + (normal - along) * box.size * .5
+	var edge := PackedVector2Array()
+	var shade := PackedVector2Array()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 261
+	for i in range(ceili(span / 3.) + 1):
+		var dist := minf(i * 3., span)
+		var offset := sin(dist * .045) * 1.7 + sin(dist * .29) + rng.randf_range(-1.5, 1.5)
+		var p := base + along * dist + normal * offset
+		edge.append(p)
+		shade.append(p + normal * 3.4)
+	draw_polyline(shade, Color("4522141c"), 14., true)
+	draw_polyline(shade, Color("532e2043"), 6., true)
+	draw_polyline(edge, Color("75441ed7"), 4., true)
+	draw_polyline(edge, Color("fce9bb"), 2., true)
+
+
+func _binding(a: Vector2, b: Vector2, normal: Vector2) -> void:
+	draw_line(a - normal * 2., b - normal * 2., Color("5e341a38"), 3., true)
+	draw_line(a + normal * 2., b + normal * 2., Color("fff4cd99"), 2., true)
+	draw_line(a, b, Color("663019ad"), 1.6, true)
+	var along := a.direction_to(b)
+	for i in range(10, int(a.distance_to(b)) - 6, 22):
+		var p := a + along * i
+		var stitch := normal * 4.8 + along * 1.8
+		for hole in [p + stitch, p - stitch]:
+			draw_circle(hole, 2.2, Color("663614cb"), true, -1., true)
+		draw_line(p - stitch, p + stitch, Color("966039"), 3., true)
+		draw_line(p - stitch - along, p + stitch - along, Color("ffda8d"), 1.5, true)
 
 
 func _draw() -> void:
+	var windows := _windows()
+	_paper(windows)
 	_background.visible = not zoomed
-	if zoomed:
+	if zoomed and known(Vector2i.ZERO):
 		_river_land()
-	else:
+	elif not zoomed:
 		_show_coast()
-		_joins()
+		_joins(windows)
 	if planning and marker.is_finite() and range_limit > 0:
 		_circle_of_reach()
 	var edition := "河口局部  ×4" if zoomed else ("海图正本" if official and _home_visible() else "船长手绘海图")
-	_frame(Atlas.title(page), edition, pixel(Vector2.ZERO), zoomed)
+	_frame(page_title(), edition, pixel(Vector2.ZERO), zoomed)
 	for stroke in strokes:
 		_stroke(stroke, TEAL, 3.7 if zoomed else 2.9, true, true)
 	for mark in marks:

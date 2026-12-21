@@ -106,8 +106,9 @@ func _directions() -> void:
 
 
 func _other_sheets() -> void:
-	await _key(KEY_M)
-	await _choose("page5")
+	game.chart.focus_on(EAST, game.Chart.MIN_ZOOM)
+	game._refresh(false)
+	await _redraw()
 	await _measure(true)
 	_check(not game.hud.hits.has("pilot_home"), "no home port shortcut on the eastern sheet")
 	game.act("pilot_home")
@@ -130,7 +131,7 @@ func _other_sheets() -> void:
 	await _drag(_paper(A), _paper(B))
 	await _write_label("旧河口", B)
 	await _key(KEY_M)
-	await _choose("page4")
+	await _click(game.manuscript.sheet_rect(4).get_center())
 	_check(game.chart.route == [GOAL], "the original departure plan survived every page change")
 
 

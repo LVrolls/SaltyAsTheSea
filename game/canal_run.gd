@@ -357,6 +357,7 @@ func _has_source(o: Dictionary) -> bool:
 
 
 func close(purchased := false) -> void:
+	_g.rack.cancel()
 	heirloom.close()
 	flying = false
 	sheet.hide()
@@ -609,14 +610,21 @@ func _passenger(id: String) -> void:
 
 func _close_reader() -> void:
 	heirloom.close()
+	_g.rack.cancel()
 	page = _from_page
 	_refresh()
 
 
 func _routing(id: String) -> void:
-	if id == "heirloom":
+	if id == "heirloom" or id.match("scroll?"):
+		var index := -1
+		if id != "heirloom":
+			if id[-1] not in "012345678" or int(id[-1]) not in _g.story.rolls:
+				return
+			index = int(id[-1])
 		_from_page = page
-		heirloom.open(_g)
+		_g.rack.animate(index if index >= 0 else 4)
+		heirloom.open(_g, index)
 		page = "heirloom"
 		_refresh()
 	elif id == "network":
@@ -672,6 +680,7 @@ func action(id: String) -> void:
 		_back()
 	elif (
 		id in ["network", "manifest", "visit", "board0", "board1", "heirloom", "set_region"]
+		or id.match("scroll?")
 		or id.begins_with("region")
 	):
 		_routing(id)
@@ -765,6 +774,8 @@ func input(e: InputEvent) -> void:
 		return
 	if not holding.is_empty():
 		_release_chip(e)
+		return
+	if not flying and page in ["network", "landing"] and _g.take_scroll(e):
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
 		_key(e.keycode)

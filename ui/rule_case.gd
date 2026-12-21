@@ -126,8 +126,8 @@ static func draw(h, r) -> void:
 	h._type(404, 79, cue, 20, CREAM, 677, 2)
 	h._type(78, 132, "定距", 19, BRASS, 67, 0, true)
 	for i in 6:
-		var length := (i + 1) * .5
-		var text := str(int(length)) if i % 2 else str(length)
+		var length: float = r.notch(i + 1)
+		var text := str(int(length)) if floorf(length) == length else str(length)
 		var chosen := is_equal_approx(length, r.span)
 		h._button(
 			"length%d" % (i + 1),
@@ -162,6 +162,8 @@ static func draw(h, r) -> void:
 	)
 	if r.practice and r.lesson == 2:
 		h._button("rule_target", Rect2(949, 776, 144, 51), "从南浮标起", not r.passed, "chosen", 18)
+	elif r.slips.ticket and ready:
+		h._button("rule_relay", Rect2(949, 776, 144, 51), "从 B 接量", true, "chosen", 18)
 	elif not r.practice and r._sheet.contains(r._sheet.last_target):
 		h._button("rule_target", Rect2(949, 776, 144, 51), "从红叉起", true, "chosen", 18)
 	else:

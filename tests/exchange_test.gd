@@ -280,7 +280,7 @@ func _launch() -> void:
 	g.act("river")
 	g.act("agree")
 	preload("res://tests/canal_fixture.gd").finish(g)
-	g.act("page4")
+	g.act("wide")
 	g.act("tool0")
 	g._on_paper(g.chart.pixel(GOAL))
 	g.act("begin")

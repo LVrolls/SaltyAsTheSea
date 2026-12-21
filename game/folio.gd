@@ -1,13 +1,13 @@
 extends Node
-## A separate printing table. It receives the player's sheet, never navigation or story data.
+## The press takes a proof only from an owned sheet laid on the table.
 const Atlas = preload("res://game/atlas.gd")
 const Chart = preload("res://game/chart.gd")
 const Paper = preload("res://game/folio_paper.gdshader")
 const SIZE := Vector2(1096, 605)
+const PRINT_SCALE := 2
+const FIELD := Rect2i(Chart.AREA.position * PRINT_SCALE, Chart.AREA.size * PRINT_SCALE)
 var selected := Vector2i.ZERO
-var pages: Array[SubViewport] = []
 var details: SubViewport
-var stats: Array[Vector3i] = []
 var notice := ""
 var last_file := ""
 var busy := false
@@ -30,10 +30,16 @@ static func sheet(n: int) -> Vector2i:
 	return Vector2i(n % 3 - 1, floori(n / 3.) - 1)
 
 
-func paper(id: Vector2i):
+func paper(id: Vector2i) -> Chart:
+	# The assembly may also need to show a loose roll before it is sewn on.
+	if id != id.clamp(-Vector2i.ONE, Vector2i.ONE):
+		return null
+	if _hud != null and index(id) not in _hud.g.story.rolls:
+		return null
 	# Whitelist only permanent ink. Neither a purchased edition nor the pieces
 	# on top of it should be baked into a personal manuscript.
 	var leaf := Chart.new()
+	leaf.bound = [index(id)]
 	leaf.whole_page(id)
 	leaf.marker = Vector2.INF
 	leaf.planning = false
@@ -70,47 +76,42 @@ func _viewport(leaf: Chart, factor: float) -> SubViewport:
 	return view
 
 
-func open() -> void:
-	clear()
-	selected = _chart.page
+func laid() -> Array[Vector2i]:
+	var sheets: Array[Vector2i] = []
+	if _hud != null:
+		var story = _hud.g.story
+		for n in story.bound:
+			if n >= 0 and n < 9 and n in story.rolls and sheet(n) not in sheets:
+				sheets.append(sheet(n))
+	return sheets
+
+
+func open_print(n: int) -> bool:
+	if details or busy or n < 0 or n >= 9 or sheet(n) not in laid():
+		return false
+	selected = sheet(n)
+	details = _viewport(paper(selected), PRINT_SCALE)
 	notice = ""
-	for i in 9:
-		var id := sheet(i)
-		var leaf: Chart = paper(id)
-		pages.append(_viewport(leaf, .5))
-		stats.append(Vector3i(leaf.strokes.size(), leaf.marks.size(), 0))
-	for pin in _chart.pins:
-		stats[index(Atlas.page(pin.pos))].z += 1
-
-
-func preview(offset := 0) -> void:
-	selected = sheet(posmod(index(selected) + offset, 9))
-	if details:
-		details.queue_free()
-	details = _viewport(paper(selected), 1.5)
-	notice = ""
-
-
-func overview() -> void:
-	if details:
-		details.queue_free()
-		details = null
-	selected = _chart.page
-	notice = ""
+	return true
 
 
 func clear() -> void:
-	overview()
-	for view in pages:
-		view.queue_free()
-	pages.clear()
-	stats.clear()
+	if details:
+		details.queue_free()
+		details = null
+	notice = ""
 
 
 func reveal() -> void:
-	if not last_file.is_empty() and FileAccess.file_exists(last_file):
-		if OS.shell_show_in_file_manager(last_file) != OK:
-			OS.shell_open(last_file.get_base_dir())
+	if busy or last_file.is_empty():
+		return
+	if not FileAccess.file_exists(last_file):
+		last_file = ""
+		notice = "找不到上次印制的图片。"
+	elif OS.shell_show_in_file_manager(last_file) != OK:
+		if OS.shell_open(last_file.get_base_dir()) != OK:
+			notice = last_file
+	_hud.queue_redraw()
 
 
 func _directory() -> String:
@@ -123,43 +124,60 @@ func _directory() -> String:
 	return local if DirAccess.make_dir_recursive_absolute(local) == OK else ""
 
 
+# The assembly joins the nautical fields, without the individual title
+# plates. Keep only one additional render target alive even on a wide spread.
+func _impression(sheets: Array[Vector2i], mosaic: bool) -> Image:
+	var image: Image
+	var bounds := Rect2i(selected, Vector2i.ONE)
+	if mosaic:
+		for id in sheets:
+			bounds = bounds.merge(Rect2i(id, Vector2i.ONE))
+		var size := bounds.size * FIELD.size
+		image = Image.create(size.x, size.y, false, Image.FORMAT_RGBA8)
+		image.fill(Color.TRANSPARENT)
+	for id: Vector2i in sheets if mosaic else [selected]:
+		var view := details
+		if mosaic:
+			# Even the selected plate needs the shared compass and rhumbs.
+			# Keep its framed, standalone proof intact for subsequent prints.
+			var leaf := paper(id)
+			view = _viewport(leaf, PRINT_SCALE)
+			leaf.spread()
+		await RenderingServer.frame_post_draw
+		if mosaic:
+			view.queue_free()
+		# Closing the press while it is drawing cancels the whole impression.
+		if not details or sheets != laid():
+			return null
+		var page := view.get_texture().get_image()
+		if page == null or page.is_empty():
+			return null
+		if not mosaic:
+			return page
+		if page.get_format() != Image.FORMAT_RGBA8:
+			page.convert(Image.FORMAT_RGBA8)
+		image.blit_rect(page, FIELD, (id - bounds.position) * FIELD.size)
+	return image
+
+
 func save_print(mosaic: bool) -> void:
-	if busy:
+	if busy or not details:
+		return
+	var sheets := laid()
+	if selected not in sheets or (mosaic and sheets.size() < 2):
 		return
 	if DisplayServer.get_name() == "headless":
 		notice = "需要图形显示环境才能印制。"
 		_hud.queue_redraw()
 		return
-	var id := selected
 	busy = true
-	notice = "正在印制九海合页…" if mosaic else "正在印制手稿…"
+	notice = "正在印制拼接海图…" if mosaic else "正在印制手稿…"
 	_hud.queue_redraw()
-	var copies: Array[SubViewport] = []
-	for i in 9 if mosaic else 1:
-		copies.append(_viewport(paper(sheet(i) if mosaic else id), 1. if mosaic else 2.))
-	await RenderingServer.frame_post_draw
-	var image: Image
-	var dims := Vector2i(SIZE)
-	if mosaic:
-		image = Image.create(dims.x * 3 + 64, dims.y * 3 + 64, false, Image.FORMAT_RGBA8)
-		image.fill(Color("20393a"))
-	for i in copies.size():
-		var page := copies[i].get_texture().get_image()
-		copies[i].queue_free()
-		if page == null or page.is_empty():
-			image = null
-			for k in range(i + 1, copies.size()):
-				copies[k].queue_free()
-			break
-		if mosaic:
-			if page.get_format() != Image.FORMAT_RGBA8:
-				page.convert(Image.FORMAT_RGBA8)
-			var pos := Vector2i(16, 16) + (dims + Vector2i(16, 16)) * (sheet(i) + Vector2i.ONE)
-			image.blit_rect(page, Rect2i(Vector2i.ZERO, dims), pos)
-		else:
-			image = page
-	var saved := _write_image(image, "九海合页" if mosaic else Atlas.title(id), _directory())
+	var image := await _impression(sheets, mosaic)
 	busy = false
+	if not details:
+		return
+	var saved := _write_image(image, "拼接海图" if mosaic else Atlas.title(selected), _directory())
 	if saved != "":
 		last_file = saved
 		notice = "已保存 · %s" % saved.get_file()

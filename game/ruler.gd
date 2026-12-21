@@ -46,7 +46,7 @@ func setup(table) -> void:
 	_tracing.draw.connect(_draw_needles)
 
 
-func open(as_lesson := false) -> void:
+func open(as_lesson := false, ticket := {}) -> void:
 	if (
 		_g.modal != ("help" if as_lesson else "")
 		or _g._drag != -1
@@ -69,7 +69,7 @@ func open(as_lesson := false) -> void:
 		_g.desk.viewport.add_child(_sheet)
 		_exercise(0)
 	else:
-		slips.prepare(_sheet, _g.v.phase == "port")
+		slips.prepare(_sheet, _g.v.phase == "port", ticket)
 		_own_ink = 0
 		passed = false
 		reset()
@@ -84,6 +84,7 @@ func close() -> void:
 		_sheet.hide()
 		_sheet.queue_free()
 		_g.chart.show()
+	slips.ticket = {}
 	_sheet = null
 	_g.modal = ""
 	_g.set_view(_focus)
@@ -248,10 +249,17 @@ func _end_at(point: Vector2) -> void:
 		_show()
 
 
+# Long notches come solely from the distances spoken by the boatman.
+func notch(index: int) -> float:
+	if slips.ticket and index > 6 - slips.ticket.lengths.size():
+		return slips.ticket.lengths[index - 7]
+	return index * .5
+
+
 func _graduation(index: int) -> void:
 	if passed or not a.is_finite() or index not in range(1, 7):
 		return
-	var length := index * .5
+	var length := notch(index)
 	span = 0. if is_equal_approx(span, length) else length
 	_pick_crossing = false
 	reply = ""
@@ -275,6 +283,13 @@ func _aim(index: int) -> void:
 		reply = "先点上方的海里数，再用罗盘定向。"
 	else:
 		var dest := a + Vector2.from_angle(PI * index / 4. - PI / 2.) * length
+		if slips.ticket and not _sheet.contains(dest) and Chart.Atlas.inside(dest):
+			# Reframe the two points the player chose. No bearing is supplied here.
+			var distance := (dest - a).abs()
+			var scale := minf(13. / maxf(distance.x, .01), 7. / maxf(distance.y, .01))
+			_sheet.focus_on(a.lerp(dest, .5), minf(_sheet.magnification, scale))
+			_g.desk.arrange(_sheet)
+			slips.prepare(_sheet, false, slips.ticket)
 		if _sheet.contains(dest):
 			_end_at(dest)
 			_locked = true
@@ -521,6 +536,10 @@ func action(id: String) -> void:
 			)
 			if _sheet.contains(start) and not passed:
 				_start_at(start)
+		"rule_relay":
+			if locked() and slips.ticket:
+				_start_at(b)
+				reply = "从这里接着量。"
 		"rule_target":
 			var x: Vector2 = RANGE[1] if practice else _sheet.last_target
 			if _sheet.contains(x) and not passed:
@@ -558,6 +577,7 @@ func action(id: String) -> void:
 		"rule_label":
 			if locked() and not practice:
 				var point := b
+				var suggested: String = slips.ticket.get("to", "")
 				close()
 				_g._mark_at = point
 				_g.modal = "mark"
@@ -567,6 +587,8 @@ func action(id: String) -> void:
 					if _g.nav.sightings.is_empty() or _g.v.phase != "sailing"
 					else _g.nav.sightings[0].name
 				)
+				if suggested:
+					box.text = suggested
 				box.show()
 				box.grab_focus()
 				box.select_all()

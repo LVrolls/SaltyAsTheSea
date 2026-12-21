@@ -12,6 +12,94 @@ const PAPER := Color("ffe8bb")
 const LEAF := Color("405941")
 const SHADE := Color("6843216a")
 const WASH := Color("61793164")
+const STOCK := Vector2(1096., 605.)
+static var _lint: ImageTexture
+
+# Only this layer is cut to the bound leaves. The wet ink is applied later
+# in the chart's single coordinate space, even over loose paper.
+var _ruled: Array[Rect2] = [AREA]
+
+
+func _paper(windows: Dictionary[Vector2i, Rect2]) -> void:
+	_ruled = []
+	var scraps: Array[Rect2] = []
+	for id in windows:
+		if known(id):
+			_ruled.append(windows[id])
+		else:
+			scraps.append(windows[id])
+	if scraps.is_empty():
+		_ruled = [AREA]
+		return
+
+	# The rough stock is continuous. Even at a four-way junction there must
+	# be no join or change of grain between two pieces of uncharted water.
+	if _ruled.is_empty():
+		scraps = [AREA]
+	if not _lint:
+		var noise := FastNoiseLite.new()
+		noise.seed = 136
+		noise.frequency = .087
+		noise.fractal_octaves = 5
+		noise.fractal_gain = .78
+		_lint = ImageTexture.create_from_image(noise.get_image(548, 605))
+	var head := Rect2()
+	var foot := Rect2()
+	for box in scraps:
+		var stock := _to_margin(box)
+		draw_rect(stock, Color("aa683445"))
+		var uv := Vector2(.5, 1.)
+		draw_texture_rect_region(
+			_lint, stock, Rect2(stock.position * uv, stock.size * uv), Color("d894522e")
+		)
+		if stock.position.y == 0.:
+			head = stock if not head.has_area() else head.merge(stock)
+		if stock.end.y == STOCK.y:
+			foot = stock if not foot.has_area() else foot.merge(stock)
+	if head.size.x > 220.:
+		_label(Vector2(head.get_center().x, 43), " ".join(SCRAP.split("")), 24, INK)
+	if foot.size.x > 340.:
+		_label(Vector2(foot.get_center().x, 575), "按航向、里程推算 · 笔迹留存", 18, INK, 280)
+
+
+func _to_margin(box: Rect2) -> Rect2:
+	var a := box.position
+	var b := box.end
+	for axis in 2:
+		if is_equal_approx(a[axis], AREA.position[axis]):
+			a[axis] = 0.
+		if is_equal_approx(b[axis], AREA.end[axis]):
+			b[axis] = STOCK[axis]
+	return Rect2(a, b - a)
+
+
+func _loose_frame(zero: Vector2, spacing: float) -> void:
+	# The remaining chart still has its own printed edge. A ruler or a
+	# coordinate must end at this edge, not continue across the rough paper.
+	for box in _ruled:
+		var stock := _to_margin(box)
+		_plate_trim(stock)
+		_graduations(zero, spacing, box)
+		var below := stock.position.y > 0.
+		var id := Atlas.page(point(box.get_center()))
+		if known(id) and box.size.x >= 150.:
+			var title := " ".join(Atlas.title(id).split(""))
+			_label(Vector2(box.get_center().x, 577 if below else 46), title, 24, INDIGO, box.size.x)
+		if stock.end.y == STOCK.y:
+			var tick := ceili((box.position.x + 24. - zero.x) / spacing)
+			while zero.x + tick * spacing < box.end.x - 24.:
+				var x := zero.x + tick * spacing
+				if not below or absf(x - box.get_center().x) > 88.:
+					_coordinate(Vector2(x, 568), tick * grid_miles(), "W", "E")
+				tick += 1
+		for x in [58, 1038]:
+			if x < stock.position.x or x > stock.end.x:
+				continue
+			var tick := ceili((box.position.y + 10. - zero.y) / spacing)
+			while zero.y + tick * spacing <= box.end.y - 10.:
+				_coordinate(Vector2(x, zero.y + tick * spacing), tick * grid_miles(), "N", "S")
+				tick += 1
+	draw_rect(AREA, Color("67422266"), false, 1.)
 
 
 func _label(
@@ -23,24 +111,37 @@ func _label(
 	draw_string(SERIF, pos, text, HORIZONTAL_ALIGNMENT_CENTER, width, size, tint)
 
 
-func _frame(title: String, edition: String, zero: Vector2, _inset: bool) -> void:
+func _plate_trim(stock: Rect2) -> void:
 	# The two colours of the neatline cross at the corners of the plate.
+	var first := stock.position.max(Vector2(9., 4.))
+	var last := stock.end.min(Vector2(1087., 601.))
 	for inset in [13, 20]:
 		var ink := VERMILION if inset == 13 else INDIGO
 		for side in [-1, 1]:
 			var x: float = 548 + side * (548 - inset - 9)
 			var y: float = 302.5 + side * (302.5 - inset)
-			draw_line(Vector2(9, y), Vector2(1087, y), ink, 2.3)
-			draw_line(Vector2(x, 4), Vector2(x, 601), ink, 2.3)
+			if first.y <= y and y <= last.y:
+				draw_line(Vector2(first.x, y), Vector2(last.x, y), ink, 2.3)
+			if first.x <= x and x <= last.x:
+				draw_line(Vector2(x, first.y), Vector2(x, last.y), ink, 2.3)
 	for x in [58, 1038]:
 		for y in [40, 569]:
 			var p := Vector2(x, y)
+			if not stock.has_point(p):
+				continue
 			draw_circle(p, 12, INDIGO, false, 1.4, true)
 			for j in 4:
 				var v := Vector2.from_angle(j * PI / 2)
 				var side := v.orthogonal() * 4
 				draw_colored_polygon([p, p + v * 5 + side, p + v * 15, p + v * 5 - side], VERMILION)
 			draw_circle(p, 3, GILT)
+
+
+func _frame(title: String, edition: String, zero: Vector2, _inset: bool) -> void:
+	if _ruled != [AREA]:
+		_loose_frame(zero, grid_miles() * pixels_per_mile())
+		return
+	_plate_trim(Rect2(Vector2.ZERO, STOCK))
 	var miles := grid_miles()
 	var spacing := miles * pixels_per_mile()
 	_graduations(zero, spacing)
@@ -75,19 +176,23 @@ func _frame(title: String, edition: String, zero: Vector2, _inset: bool) -> void
 	_label(Vector2(905, 574), "每大格 %s 海里" % _number(miles), 16, INK)
 
 
-func _graduations(zero: Vector2, spacing: float) -> void:
+func _graduations(zero: Vector2, spacing: float, box := AREA) -> void:
 	# Four divisions to a major tick, registered to the home port even when
 	# the window begins a fraction of a mile beyond the previous graduation.
 	var quarter := spacing * .25
 	for axis in 2:
 		var along := Vector2.RIGHT if axis == 0 else Vector2.DOWN
 		var across := Vector2.DOWN if axis == 0 else Vector2.RIGHT
-		var offset := fposmod(zero[axis] - AREA.position[axis], spacing)
-		var length := AREA.size[axis]
+		var offset := fposmod(zero[axis] - box.position[axis], spacing)
+		var length := box.size[axis]
 		for signum: int in [-1, 1]:
+			var edge := box.position if signum < 0 else box.end
+			var margin := AREA.position if signum < 0 else AREA.end
+			if not is_equal_approx(edge[1 - axis], margin[1 - axis]):
+				continue
 			var start := (
-				AREA.get_center()
-				+ across * signum * (AREA.size[1 - axis] / 2 + 3)
+				box.get_center()
+				+ across * signum * (box.size[1 - axis] / 2 + 3)
 				- along * length / 2
 			)
 			var end := start + along * length
@@ -110,10 +215,10 @@ func _number(miles: float) -> String:
 	return ("%.2f" % absf(miles)).trim_suffix("0").trim_suffix("0").trim_suffix(".")
 
 
-func _grid() -> void:
+func _grid(window: Rect2) -> void:
 	var spacing := grid_miles() * pixels_per_mile()
 	var zero := pixel(Vector2.ZERO)
-	var box := AREA.grow(-3.)
+	var box := window.grow(-3.)
 	var x := box.position.x + fposmod(zero.x - box.position.x, spacing)
 	while x < box.end.x:
 		var y := box.position.y + fposmod(zero.y - box.position.y, spacing)
@@ -133,27 +238,33 @@ func _coordinate(at: Vector2, miles: float, negative: String, positive: String) 
 
 
 func _rose_box() -> Rect2:
-	# A smaller rose leaves the northeast route legible on the wide sheet.
-	return Rect2(897, 70, 96, 96) if magnification < .65 else Rect2(841, 70, 150, 150)
+	# Keep the entire engraving on paper that actually carries a compass.
+	for box in _ruled:
+		var size := 96. if magnification < .65 or box.size.x < 620. or box.size.y < 350. else 150.
+		var gap := 5. if box == AREA else 12.
+		if minf(box.size.x, box.size.y) >= size + gap * 2.:
+			return Rect2(box.end.x - size - gap, box.position.y + gap, size, size)
+	return Rect2()
 
 
 func _rhumbs() -> void:
 	var rose := _rose_box()
 	var hub := rose.get_center()
-	for p in [hub, 2. * ORIGIN - hub]:
-		for i in 16:
-			var v := Vector2.from_angle(TAU * i / 16)
-			var end := 1500.0
-			for axis in 2:
-				if absf(v[axis]) > 0.001:
-					var bound := AREA.end[axis] if v[axis] > 0 else AREA.position[axis]
-					end = minf(end, (bound - p[axis]) / v[axis])
-			var tint := Color(INDIGO, .18) if i % 2 == 0 else Color(VERMILION, .21)
-			draw_line(p, p + v * end, tint, 1.1, true)
-	draw_set_transform(hub, 0., rose.size / 150.)
-	_rose(Vector2.ZERO)
-	draw_set_transform(Vector2.ZERO)
-	_grid()
+	for box in _ruled:
+		_grid(box)
+		if not rose.has_area():
+			continue
+		for p in [hub, 2. * ORIGIN - hub]:
+			for i in 16:
+				var v := Vector2.from_angle(TAU * i / 16)
+				var segment := _clip(p, p + v * 1500., box)
+				if not segment.is_empty():
+					var tint := Color(INDIGO, .18) if i % 2 == 0 else Color(VERMILION, .21)
+					draw_line(segment[0], segment[1], tint, 1.1, true)
+	if rose.has_area():
+		draw_set_transform(hub, 0., rose.size / 150.)
+		_rose(Vector2.ZERO)
+		draw_set_transform(Vector2.ZERO)
 
 
 func _rose(p: Vector2) -> void:

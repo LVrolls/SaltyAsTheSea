@@ -240,7 +240,7 @@ func _erase_in_case() -> void:
 
 
 func _ruler_stamp() -> void:
-	await _choose("atlas")
+	await _choose("scroll4")
 	await _choose("estuary")
 	await _box(true)
 	_check(game.chart.zoomed, "keep the fourfold estuary view")
@@ -284,8 +284,9 @@ func _atlas() -> void:
 	for cut in 8:
 		var page := cut if cut < 4 else cut + 1
 		var point: Vector2 = game.Atlas.center(game.folio.sheet(page)) + B
-		await _key(KEY_M)
-		await _choose("page%d" % page)
+		game.chart.focus_on(game.Atlas.center(game.folio.sheet(page)), game.Chart.MIN_ZOOM)
+		game._refresh(false)
+		await _redraw()
 		await _box(true)
 		await _choose("dye%d" % (cut % 3))
 		await _choose("scale%d" % ((cut + 1) % 3))
@@ -332,7 +333,7 @@ func _atlas() -> void:
 	)
 	await _key(KEY_R)
 	await _key(KEY_M)
-	await _choose("page4")
+	await _click(game.manuscript.sheet_rect(4).get_center())
 	_check(game.chart.route == [GOAL], "all nine sheets preserve the departure plan")
 
 

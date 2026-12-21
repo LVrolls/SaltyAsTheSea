@@ -498,7 +498,7 @@ func _port() -> void:
 
 
 func _scales() -> void:
-	await _choose("atlas")
+	await _choose("scroll4")
 	await _choose("estuary")
 	_check(game.chart.zoomed, "estuary detail selected")
 	await _measure(true)
@@ -519,8 +519,9 @@ func _scales() -> void:
 		"name the measured point"
 	)
 	_check(game.desk.focused and game.chart.zoomed, "restore the detail view")
-	await _choose("atlas")
-	await _choose("page5")
+	game.chart.focus_on(game.Atlas.center(Vector2i.RIGHT), game.Chart.MIN_ZOOM)
+	game._refresh(false)
+	await _redraw()
 	var east: Vector2 = game.Atlas.center(Vector2i.RIGHT)
 	await _measure(true)
 	_check(not game.hud.hits.has("rule_base"), "cannot select an off-page boat")
@@ -542,7 +543,7 @@ func _scales() -> void:
 		"restore the measured label at its original scale"
 	)
 	await _key(KEY_M)
-	await _choose("page4")
+	await _click(game.manuscript.sheet_rect(4).get_center())
 
 
 func _moving_window() -> void:

@@ -399,13 +399,18 @@ func _annotations() -> void:
 
 
 func _atlas() -> void:
-	await _choose("atlas")
+	await _choose("scroll4")
 	_check(
 		game.modal == "atlas" and not game.hud.hits.has("official"), "unlicensed chart collection"
 	)
 	for i in 9:
-		_check(game.hud.hits.has("page%d" % i), "selectable chart %d" % i)
-	await _choose("page5")
+		_check(not game.hud.hits.has("page%d" % i), "no numbered page selector")
+	game.act("page5")
+	_check(game.modal == "atlas" and game.chart.page == Vector2i.ZERO, "no legacy page jump")
+	await _click(game.manuscript.sheet_rect(4).get_center())
+	game.chart.pan_by(Vector2(-900, 0))
+	game._refresh(false)
+	_check(not game.chart.known(game.chart.page), "the open water is still rough paper")
 	await _settle(true)
 	_check(
 		game.chart.page == Vector2i.RIGHT and not game.desk.boat.visible,
@@ -426,11 +431,12 @@ func _atlas() -> void:
 	_check(game.chart.page == Vector2i.ZERO and game.desk.boat.visible, "return to ship")
 	_key(KEY_M)
 	await _redraw()
-	await _choose("page0")
-	await _settle(true)
-	_check(game.chart.page == Vector2i(-1, -1), "keyboard opens atlas")
-	await _choose("atlas")
-	await _choose("page4")
+	_check(game.modal == "atlas", "keyboard unrolls the captain's paper")
+	_key(KEY_ESCAPE)
+	await _redraw()
+	_check(game.chart.page == Vector2i.ZERO and game.modal == "", "return to original bearing")
+	await _choose("scroll4")
+	await _click(game.manuscript.sheet_rect(4).get_center())
 	await _settle(true)
 	await _choose("find")
 	_key(KEY_J)
@@ -580,8 +586,8 @@ func _first_segment() -> void:
 		not game.hud.hits.has("tool0") and not game.hud.hits.has("step"),
 		"cannot draw next course before placement"
 	)
-	await _choose("atlas")
-	await _choose("page8")
+	game.chart.focus_on(Vector2(60, 32), game.Chart.MIN_ZOOM)
+	game._refresh(false)
 	await _settle(true)
 	await _click_paper(game.Chart.ORIGIN)
 	_check(

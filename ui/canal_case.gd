@@ -229,7 +229,7 @@ static func _tabs(h, r) -> void:
 	elif Routes.earns_seal(s):
 		stamp = "出闸抵 15 文"
 	h._tab("seals", Rect2(1400, 474, 183, 51), stamp, Color("744126"), 18)
-	r.heirloom.token(h, r)
+	h.g.rack.draw(h, Rect2(10, 550, 189, 179))
 
 
 static func _manifest(h, r, i: int, x: int) -> void:
@@ -487,8 +487,8 @@ static func _landing(h, r) -> void:
 		msg = "捎客占一格货舱。船客会替你指路，绕行多得船钱。" if r.can_board else r.guest.text
 	elif h.hover == "network":
 		msg = "下一段 · " + r.place(10) + "    按 N 看商路和行情。"
-	elif h.hover == "heirloom":
-		msg = "展开大海图。河船停在原处，合上图就能接着走。"
+	elif h.hover.begins_with("scroll"):
+		msg = "点开海图，或把卷轴拖到桌上。"
 	elif h.hover == "patron":
 		msg = r.charter.missed if r.charter.missed else r.charter.text
 	elif h.hover == "fair" and not Fair.done(r.state):
@@ -696,7 +696,7 @@ static func _yard(h, r) -> void:
 		22
 	)
 	h._button("pay", Rect2(975, 767, 430, 80), label, ready, "action", 24)
-	r.heirloom.token(h, r)
+	h.g.rack.draw(h, Rect2(10, 550, 189, 179))
 
 
 static func draw(h, r) -> void:
@@ -717,7 +717,7 @@ static func draw(h, r) -> void:
 			GuestBook.draw(h, r)
 		"network":
 			Network.draw(h, r)
-			r.heirloom.token(h, r)
+			h.g.rack.draw(h, Rect2(10, 550, 189, 179))
 		"book":
 			_book(h, r)
 		"market":

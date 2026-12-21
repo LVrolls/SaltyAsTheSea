@@ -1,6 +1,5 @@
 extends "res://tests/harbor_test.gd"
 ## Exercise the paper, the reader and slot isolation through real HUD hits.
-const Fold = preload("res://ui/heirloom.gd")
 const Fixture = preload("res://tests/canal_fixture.gd")
 
 
@@ -17,7 +16,7 @@ func _canal(name: String) -> void:
 	_check(g.modal == "canal" and g.save_warning == "", "enter the canal with a clean save")
 	if g.river_run.page == "network":
 		var choice: int = g.river_run.choice
-		await _click("heirloom")
+		await _click("scroll4")
 		_check(g.river_run.page == "heirloom", "open from the eight reaches")
 		await _key(KEY_ESCAPE)
 		_check(
@@ -42,8 +41,9 @@ func _browse() -> void:
 	var g = harbor.game
 	var r = g.river_run
 	var reader = r.heirloom
-	_check(g.hud.hit(Fold.TOKEN.get_center()) == "heirloom", "paper itself is clickable")
-	_check(g.hud.hit(Fold.TOKEN.end - Vector2(80, 25)) == "heirloom", "caption is clickable")
+	_check(g.hud.hits.has("scroll4") and not g.hud.hits.has("scroll5"), "one actual scroll")
+	g.act("scroll5")
+	_check(r.page == "landing", "unearned rolls cannot be requested")
 	g.act("goto2")
 	await _settle("play")
 	g.chart.strokes.append(PackedVector2Array([Vector2(-32, 1), Vector2(32, 1)]))
@@ -67,7 +67,7 @@ func _browse() -> void:
 	var snapshot := _snapshot()
 	var bytes := FileAccess.get_file_as_bytes(g.save._path)
 	var route: Dictionary = r.route.duplicate(true)
-	await _click("heirloom")
+	await _click("scroll4")
 	_check(r.page == "heirloom" and reader.captain == SIGNATURE, "unfold the signed manuscript")
 	if failures:
 		return
@@ -92,42 +92,28 @@ func _browse() -> void:
 		),
 		"no fixes, printed secrets or transitory course"
 	)
+	_check(reader.papers.keys() == [4] and reader.notes.size() == 2, "only index owned ink")
 	for i in 9:
-		await _click("heirloom_page%d" % i)
-		_check(page.page == Fold.Folio.sheet(i), "open sea %d" % i)
-	await _key(KEY_RIGHT)
-	_check(page.page == Vector2i(-1, -1), "wrap past the last sea")
-	await _key(KEY_LEFT)
-	_check(page.page == Vector2i.ONE, "wrap back")
-	await _key(KEY_5)
-	_check(
-		page.page == Vector2i.ZERO and page.magnification == page.MIN_ZOOM,
-		"open the whole central sheet"
-	)
+		_check(not g.hud.hits.has("heirloom_page%d" % i), "no numbered tabs")
+	for key in [KEY_RIGHT, KEY_LEFT, KEY_9]:
+		await _key(key)
+	_check(reader.papers.keys() == [4] and reader.selected == 4, "no cycling through empty seas")
 	await _click("heirloom_note")
-	_check(page.view_center == page.marks[0].pos, "locate a place name")
+	_check(reader.notes[reader.cursor].pos == page.marks[0].pos, "locate a place name")
 	await _click("heirloom_note")
-	_check(page.view_center == page.marks[1].pos, "locate a stamp")
-	await _click("heirloom_note")
-	_check(page.view_center == page.pins[0].pos, "locate an ocean piece")
-	await _click("heirloom_note")
-	_check(page.view_center == Vector2(0, 1), "centre a crossing stroke between both samples")
+	_check(reader.notes[reader.cursor].pos == Vector2(0, 1), "locate ink crossing both margins")
 	await _click("heirloom_prior")
-	_check(page.view_center == page.pins[0].pos, "walk back through the captain's own notes")
-	await _click("heirloom_home")
-	var point := Fold.MAP.get_center() + Vector2(120, 30)
-	var local := (point - Fold.SHEET.position) / Fold.SCALE
-	var anchor: Vector2 = page.point(local)
-	var zoom: float = page.magnification
+	_check(reader.notes[reader.cursor].name == "小船岛", "walk back through the captain's own notes")
+	await _key(KEY_0)
+	var point: Vector2 = reader.origin + Vector2(120, 30)
+	var anchor: Vector2 = reader.point(point)
+	var zoom: float = reader.zoom
 	_button(point, MOUSE_BUTTON_WHEEL_UP)
-	_check(
-		page.magnification > zoom and page.point(local).is_equal_approx(anchor),
-		"zoom under the pointer"
-	)
+	_check(reader.zoom > zoom and reader.point(point).is_equal_approx(anchor), "zoom under pointer")
 	g.invert_zoom = true
 	_button(point, MOUSE_BUTTON_WHEEL_UP)
 	g.invert_zoom = false
-	_check(is_equal_approx(page.magnification, zoom), "honour inverted zoom")
+	_check(is_equal_approx(reader.zoom, zoom), "honour inverted zoom")
 	_mouse(point, true)
 	var motion := InputEventMouseMotion.new()
 	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
@@ -136,7 +122,7 @@ func _browse() -> void:
 	root.push_input(motion, true)
 	_mouse(motion.position, false)
 	_check(
-		page.point(local + motion.relative / Fold.SCALE).is_equal_approx(anchor),
+		reader.point(point + motion.relative).is_equal_approx(anchor),
 		"drag the sheet in paper coordinates"
 	)
 	await _key(KEY_SPACE)

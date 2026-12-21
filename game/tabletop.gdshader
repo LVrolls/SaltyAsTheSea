@@ -36,11 +36,6 @@ void fragment() {
 	float rim = length(max(pad,0.));
 	float rail = min(921.-abs(p.x),p.y+619.);
 	color *= (1.-.57*exp(-.087*rim)) * (1.-.42*exp(-.047*max(0.,rail)));
-	// At first there is a single tube. The later bundles rest on two rolls.
-	float back = abs(p.y + 559.);
-	float front = stage > 0 ? abs(p.y+516.) : back;
-	float contact = length(vec2(max(0.,abs(p.x-231.)-187.),min(back,front)));
-	color *= 1.-.77*exp(-.0043*contact*contact);
 	float edge = min(898.-abs(p.x),min(p.y+592.,326.-p.y));
 	if (stage > 0) {
 		float key = stripe(edge,1.1,aa);

@@ -486,32 +486,8 @@ func _accessories() -> void:
 				],
 				35
 			)
-	for i in _stage + 1:
-		var at := Vector3(230 + i * 5, 55 if i == 2 else 21, -537 if i == 2 else -559 + i * 43)
-		var half := 195.5 - i * 4.
-		offset = _turn(
-			brush,
-			offset,
-			at,
-			Basis(Vector3.UP, PI * .5),
-			[
-				[-half + 5, 0],
-				[-half, 20, Stock.LEAVES],
-				[-half + 1, 21, Stock.PAPER],
-				[-131, 21, Stock.PAPER],
-				[-130, 22, Stock.BRONZE],
-				[-118, 22, Stock.TAPE],
-				[-117, 21, Stock.BRONZE],
-				[117, 21, Stock.PAPER],
-				[118, 22, Stock.BRONZE],
-				[130, 22, Stock.TAPE],
-				[131, 21, Stock.BRONZE],
-				[half - 1, 21, Stock.PAPER],
-				[half, 20, Stock.PAPER],
-				[half - 5, 0, Stock.LEAVES]
-			],
-			half
-		)
+	# The loose rolls belong to the captain, not the hull. ChartRack puts
+	# only the collected scrolls on the desk, including during river play.
 	_joinery(brush.commit(), Vector3.ZERO, preload("res://game/spindles.gdshader"), "Chart rollers")
 
 

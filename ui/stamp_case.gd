@@ -78,7 +78,7 @@ static func _well(h, s, i: int) -> void:
 
 static func draw(h, s) -> void:
 	_case(h, Rect2(41, 35, 1085, 122))
-	h._type(82, 108, h.Atlas.title(h.g.chart.page) + "  ·  木刻印匣", 29, BRASS, 323, 0, true)
+	h._type(82, 108, h.g.chart.page_title() + "  ·  木刻印匣", 29, BRASS, 323, 0, true)
 	h._line(416, 97, 658, Color("866c43"))
 	var caption: String = s.hint
 	var keys := "右键撤回    ·    滚轮调大小    ·    Q / E 转动    ·    P 收起"
