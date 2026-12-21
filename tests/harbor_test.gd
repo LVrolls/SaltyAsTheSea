@@ -268,9 +268,16 @@ func _drag(a: Vector2, b: Vector2) -> void:
 func _lessons() -> void:
 	var g = harbor.game
 	for lesson in 3:
-		await _click("river")
-		_check(g.modal == "talk", "conversation at stop %d" % lesson)
-		await _click("agree")
+		if lesson == 0:
+			await _click("river")
+			_check(g.modal == "talk", "conversation at the village")
+			await _key(KEY_SPACE)
+		else:
+			_check(
+				g.story.briefed and g.desk.focused and g.tool == lesson,
+				"next lesson ready on arrival"
+			)
+		g.desk.set_focus(true, false)
 		if failures:
 			return
 		var goal: Vector2 = g.Chart.RIVER[lesson + 1]
@@ -306,8 +313,10 @@ func _lessons() -> void:
 	await _click("river")
 	await _click("agree")
 	_check(g.modal == "canal" and g.story.trading, "pilot opens the trading voyage")
-	_check(g.river_run.page == "network", "first voyage opens the navigation book")
-	await _key(KEY_ESCAPE)
+	_check(
+		g.river_run.page == "landing" and g.hud.hits.has("bill0"),
+		"first voyage opens on the local order"
+	)
 
 
 func _pick_quay(i: int) -> void:

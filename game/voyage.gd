@@ -346,9 +346,19 @@ func can_move() -> bool:
 	return phase == "sailing" and ap < 2 and food > 0
 
 
+func can_coast() -> bool:
+	return (
+		phase == "sailing"
+		and food > 1
+		and ap == 2
+		and event_key == "calm"
+		and _journal_turn != turn
+	)
+
+
 func advance(encounter: Dictionary, carry_on := false) -> bool:
 	# Selecting continuous sailing explicitly passes only uneventful hands.
-	var coast := carry_on and phase == "sailing" and food > 1 and ap == 2 and event_key == "calm"
+	var coast := carry_on and can_coast()
 	if (not can_move() and not coast) or not encounter.get("type") is String:
 		return false
 	var key: String = encounter.type

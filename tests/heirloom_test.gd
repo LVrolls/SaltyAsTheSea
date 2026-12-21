@@ -14,6 +14,8 @@ func _canal(name: String) -> void:
 	g.river_run.open(g)
 	await _settle("play")
 	_check(g.modal == "canal" and g.save_warning == "", "enter the canal with a clean save")
+	await _key(KEY_N)
+	_check(g.river_run.page == "network", "open the river register")
 	if g.river_run.page == "network":
 		var choice: int = g.river_run.choice
 		await _click("scroll4")

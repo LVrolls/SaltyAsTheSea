@@ -214,6 +214,8 @@ func _opening():
 	var r = g.river_run
 	var s: Dictionary = r.state
 	var prior := s.duplicate(true)
+	check(r.page == "landing" and r.next_region == -1, "local freight before planning")
+	key(KEY_N)
 	_suggestion()
 	var offered: int = r.choice
 	key(KEY_RIGHT)

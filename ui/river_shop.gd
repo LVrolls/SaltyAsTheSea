@@ -152,8 +152,9 @@ static func _token(h, r, p: Vector2, i: int, radius: float) -> void:
 
 static func _comparison(r, orders: Array, hover: String) -> int:
 	# Looking at a bill temporarily quotes that quay, without changing course.
-	for o in orders:
-		if hover == "goto%d" % o.to and not o.done and not o.late:
+	for i in orders.size():
+		var o: Dictionary = orders[i]
+		if hover in ["goto%d" % o.to, "bill%d" % i] and not o.done and not o.late:
 			return o.to
 	if r.dest >= 0 and r.dest < 10 and r.dest != r.state.step % 10:
 		return r.dest
@@ -184,6 +185,26 @@ static func _rivet(h, p: Vector2) -> void:
 	h.draw_circle(p, 4.5, Color("de9b49"), true, -1., true)
 	h.draw_circle(p - Vector2(1, 1), 3.5, GOLD, true, -1., true)
 	h.draw_line(p + Vector2(-2, 2), p + Vector2(2, -2), INK, 1.6, true)
+
+
+# A warning is for a single sale at this price. A spare bag can still
+# be traded freely, and a completed or unreachable order has no claim.
+static func _needed_for(r, good: String) -> int:
+	var s: Dictionary = r.state
+	if not s.cargo[good]:
+		return -1
+	var match_id := -1
+	for i in r.bills.size():
+		var o: Dictionary = r.bills[i]
+		if o.done or o.late or s.cargo[good] > o.need.get(good, 0):
+			continue
+		if s.river.clock + _distance(s, o.to) > o.time:
+			continue
+		if i == r.express:
+			return i
+		if match_id < 0 or o.missing.is_empty():
+			match_id = i
+	return match_id
 
 
 static func _tag(h, r, i: int, q: Dictionary, there: Dictionary) -> void:
@@ -225,7 +246,12 @@ static func _tag(h, r, i: int, q: Dictionary, there: Dictionary) -> void:
 		if not q.can_buy and q.buy > r.state.coins:
 			price = "买 %d 文  ·  差 %d 文" % [q.buy, q.buy - r.state.coins]
 		h._button(buy, tag_buy, price, q.can_buy, "chosen", 22)
-	h._button(sell, tag_sell, "卖出    %d 文" % q.sell, q.can_sell, "action", 22)
+	var needed := _needed_for(r, q.good)
+	if needed >= 0:
+		var warning := "散卖 %d文 · 第%d单要用" % [q.sell, needed + 1]
+		h._button(sell, tag_sell, warning, q.can_sell, "paper", 19)
+	else:
+		h._button(sell, tag_sell, "卖出    %d 文" % q.sell, q.can_sell, "chosen", 22)
 	if there:
 		var margin: int = there.sell - q.buy
 		var rate := "收 %d 文" % there.sell
@@ -259,7 +285,7 @@ static func _order(h, r, i: int, o: Dictionary, places: Array, planned: String) 
 	var ticket := _ticket(i)
 	var x := int(ticket.position.x)
 	var y := int(ticket.position.y)
-	var hot: bool = h.hover in [route, hand] or planned == hand
+	var hot: bool = h.hover in [route, hand, "bill%d" % i] or planned == hand
 	var stamp := RED if i == 0 else GREEN
 	_paper(h, ticket, stamp, hot)
 	# A perforation separates the cargo manifest from the pay stub.
@@ -326,30 +352,55 @@ static func _order(h, r, i: int, o: Dictionary, places: Array, planned: String) 
 		h._box(mark.grow(-5), Color.TRANSPARENT, tint, 2)
 		h._center(mark, "已 交 割" if o.done else "已 逾 期", 21, tint, true)
 		h.draw_set_transform(Vector2.ZERO)
-	elif here:
-		h._button(hand, action, "整单交货" if o.available else o.reason, o.available, "action", 21)
+	elif o.available:
+		h._button(hand, action, "整单交货", true, "action", 21)
 	else:
-		h._button(route, action, "找码头", true, "chosen", 21)
-		h.hits[route] = ticket
+		# The manifest still previews the buyer for free. Only the separate
+		# priced stub (or its numbered key) may authorise loading a lot.
+		if not here:
+			h.hits[route] = Rect2(ticket.position, Vector2(413, ticket.size.y))
+		var lot: Dictionary = r.supplies[i]
+		var label := "看送货航线"
+		var active := true
+		if too_far:
+			label = "已赶不上"
+			active = false
+		elif r.space_needed(o) > Market.capacity(s):
+			label = "先送客" if r.guest and r.load_size(o) > Market.capacity(s) else "先腾舱"
+			active = false
+		elif lot:
+			if lot.at != s.step % 10:
+				label = "去%s备货" % r.place(lot.at)
+			elif lot.cost > s.coins:
+				label = "差 %d 文" % (lot.cost - s.coins)
+				active = false
+			else:
+				label = "装%s · %d文" % [lot.label, lot.cost]
+		elif o.missing:
+			label = "已断货"
+			active = false
+		var style := "action" if o.missing.is_empty() else "chosen"
+		h._button("bill%d" % i, action, label, active, style, 19)
 
 
-static func _route_hint(s: Dictionary, o: Dictionary, places: Array) -> String:
+static func _route_hint(r, i: int, buyer: bool) -> String:
+	var s: Dictionary = r.state
+	var o: Dictionary = r.bills[i]
 	if s.river.clock + _distance(s, o.to) > o.time:
 		return "直达也赶不上这单。上方是散货收价。"
+	if buyer:
+		return "只看%s航线。点右侧价签备货或安排送货。" % r.place(o.to)
 	if o.missing.is_empty():
-		return "货已备齐。点货单看航线，靠岸后到集市交货。"
-	# Check the stock again. A previously recommended supplier can sell out.
-	var fields := PackedStringArray()
-	for j in o.sources:
-		var lot := Freight.bundle(s, o, j)
-		if lot:
-			fields.append("%s可买%s" % [places[s.river.leaf * 10 + j], lot.label])
-	if fields:
-		return "，".join(fields) + "。点货单看交货码头。"
-	return "常去的摊位已售罄，到河图另找货源。"
+		return "看去%s的航线。按空格开船，到埠交货。" % r.place(o.to)
+	var lot: Dictionary = r.supplies[i]
+	if lot and lot.at != s.step % 10:
+		return "%s可装%s，需 %d 文。靠岸再买。" % [r.place(lot.at), lot.label, lot.cost]
+	if lot:
+		return "只补%s，共 %d 文。装好后回河图。" % [lot.label, lot.cost]
+	return "这批货已断市。看看工坊和拍场。"
 
 
-static func _guide(h, r, orders: Array, places: Array, planned := "") -> String:
+static func _guide(h, r, orders: Array, planned := "") -> String:
 	var s: Dictionary = r.state
 	for i in orders.size():
 		var o: Dictionary = orders[i]
@@ -359,20 +410,22 @@ static func _guide(h, r, orders: Array, places: Array, planned := "") -> String:
 				list.append("%s %d 件" % [good, o.need[good]])
 			var credit := "，信义 +%d" % o.rep if o.rep else ""
 			return "交出%s。整单收 %d 文%s。" % ["、".join(list), o.pay, credit]
-		if h.hover == "goto%d" % o.to:
-			return _route_hint(s, o, places)
+		if h.hover in ["goto%d" % o.to, "bill%d" % i]:
+			return _route_hint(r, i, h.hover.begins_with("goto"))
 	var action: String = r.holding if r.holding else h.hover
 	if action.begins_with("sell"):
 		var good: String = r.rules.GOODS[int(action[-1])]
-		for o in orders:
-			if o.done or o.late or not o.need.has(good) or s.cargo[good] > o.need[good]:
-				continue
-			if s.river.clock + _distance(s, o.to) > o.time:
-				continue
+		var needed := _needed_for(r, good)
+		if needed >= 0:
+			var o: Dictionary = orders[needed]
 			return "这件%s可交「%s」。整单酬 %d 文，散卖后需补货。" % [good, o.title, o.pay]
 	for o in orders:
 		if o.available:
 			return "拖一枚所需货筹到货单上，整单交货。"
+	for i in orders.size():
+		var o: Dictionary = orders[i]
+		if not o.done and o.missing.is_empty() and s.river.clock + _distance(s, o.to) <= o.time:
+			return "「%s」已备齐，按 %d 看航线。交货收 %d 文。" % [o.title, i + 1, o.pay]
 	if r.rules.used(r.state) == Market.capacity(r.state):
 		return "货舱已满。把舱内货筹拖回摊位，卖出一件。"
 	return "货筹拖进舱买入，拖回摊位卖出。也可点价签。"
@@ -446,7 +499,7 @@ static func draw(h, r) -> void:
 		0,
 		true
 	)
-	var tip := "指向货单比价，点按找码头    ·    截止刻仍可交货"
+	var tip := "指向货单比价，点地名看航线  ·  右侧价签或按 1、2 办单"
 	if orders.all(func(o): return o.done or o.late):
 		tip = "本段货单已结束，仍可买卖散货。"
 	h._type(730, 599, tip, 19, PAPER, 724, 2)
@@ -455,7 +508,7 @@ static func draw(h, r) -> void:
 	h._box(Rect2(135, 855, 1330, 49), Color("0b332e"), h.EDGE, 7)
 	h._type(152, 887, "回执", 20, GOLD, 61, 0, true)
 	h._type(218, 887, r.notice if r.notice else "买卖当场结清。", 19, PAPER, 572)
-	h._type(821, 887, _guide(h, r, orders, places, planned), 19, h.FOAM, 620, 2, true)
+	h._type(821, 887, _guide(h, r, orders, planned), 19, h.FOAM, 620, 2, true)
 	if r.holding:
 		_drag(h, r, quotes, orders, planned)
 	else:

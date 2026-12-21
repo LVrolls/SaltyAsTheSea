@@ -289,8 +289,8 @@ static func _manifest(h, r, i: int, x: int) -> void:
 		h._box(button, Color("e5cda2"), tint, 4)
 		h._center(button, "交讫   +%d 文" % o.pay if o.done else "过时 · 余货可另卖", 23, tint, true)
 		return
-	var lot := Freight.bundle(s, o)
-	var label := "找货源"
+	var lot: Dictionary = r.supplies[i]
+	var label: String
 	var accent := false
 	var here: int = s.step % 10
 	if r.express == i:
@@ -298,7 +298,7 @@ static func _manifest(h, r, i: int, x: int) -> void:
 		if turn:
 			id = "detour"
 			var delay := "多 %d 刻" % turn.extra if turn.extra else "不绕路"
-			label = "先停%s  ·  %s" % [r.place(turn.quay), "会误单" if turn.late else delay]
+			label = "可选停靠  %s  ·  %s" % [r.place(turn.quay), "会误单" if turn.late else delay]
 		else:
 			h._center(button, "货已齐  ·  空格送货", 21, tint, true)
 			return
@@ -308,15 +308,18 @@ static func _manifest(h, r, i: int, x: int) -> void:
 	elif o.missing.is_empty():
 		label = "送到" + r.place(o.to)
 		accent = true
-	elif lot and (here in o.sources or not r._has_source(o)):
+	elif lot and lot.at == here:
+		accent = s.coins >= lot.cost
 		label = "装%s   ·   花 %d 文" % [lot.label, lot.cost]
-		accent = s.coins >= lot.cost and r.rules.used(s) + lot.items.size() <= Market.capacity(s)
+		if not accent:
+			label = "差 %d 文  ·  去集市" % (lot.cost - s.coins)
+	elif lot:
+		label = "去%s备货  ·  %d 刻" % [r.place(lot.at), r.distance(here, lot.at)]
+		accent = r.dest < 0 and (i == 0 or r.bills[0].done or r.bills[0].late)
 	else:
-		for at in o.sources:
-			if Freight.bundle(s, o, at):
-				label = "去%s备货" % r.place(at)
-				break
-	var cost := Freight.Water.cost(s.river.leaf, here, o.to)
+		h._center(button, "货已售罄  ·  看工坊或拍场", 19, RED, true)
+		return
+	var cost: int = r.distance(here, o.to)
 	if r.space_needed(o) > Market.capacity(s):
 		label = (
 			"客占一格  ·  先送客" if r.guest and r.load_size(o) > Market.capacity(s) else "腾出货舱  ·  去集市"
@@ -324,6 +327,8 @@ static func _manifest(h, r, i: int, x: int) -> void:
 		accent = false
 	if s.river.clock + cost > o.time:
 		h._center(button, "赶不上了  ·  直达也要 %d 刻" % cost, 19, RED, true)
+	elif r.stocking == i:
+		h._center(button, "往%s  ·  空格开船" % r.place(lot.at), 21, tint, true)
 	else:
 		h._button(id, button, label, true, "action" if accent else "chosen", 20 if choice else 22)
 
@@ -356,6 +361,9 @@ static func _sailing(h, r) -> void:
 	h._box(packet, Color("0e2e32"), h.GOLD, 10, 2)
 	h._box(packet.grow(-7), Color.TRANSPARENT, h.EDGE, 5)
 	if target < 0:
+		var finished: bool = r.bills.all(
+			func(o): return o.done or s.river.clock + r.distance(here, o.to) > o.time
+		)
 		var caption := "点河图上的码头，自选去处"
 		if r.guest and r.guest.action:
 			caption = (
@@ -368,8 +376,23 @@ static func _sailing(h, r) -> void:
 			)
 		elif r.state.river.clock >= 12:
 			caption = "天已黑，按 G 看过闸水路"
-		elif not r.bills.is_empty() and r.bills.all(func(o): return o.done or o.late):
-			caption = "按 G 出闸，也可以留下做散货"
+		elif finished:
+			caption = "本段货单已结束，还能做散货"
+		else:
+			for i in r.bills.size():
+				var bill: Dictionary = r.bills[i]
+				if bill.done or s.river.clock + r.distance(here, bill.to) > bill.time:
+					continue
+				var lot: Dictionary = r.supplies[i]
+				if r.space_needed(bill) > Market.capacity(s):
+					continue
+				if lot and lot.at != here:
+					caption = "%s可装%s  ·  需 %d 文" % [r.place(lot.at), lot.label, lot.cost]
+				elif bill.missing.is_empty():
+					caption = "第 %d 单已齐  ·  %s收货" % [i + 1, r.place(bill.to)]
+				elif lot and lot.items.size() == r.space_needed(bill) - r.rules.used(s):
+					caption = "第 %d 单  ·  花 %d 文，交货收 %d 文" % [i + 1, lot.cost, bill.pay]
+				break
 		h._type(1036, 799, caption, 24, h.WHITE, 492, 0, true)
 		h._type(1036, 844, _quotes(r, here), 20, h.FOAM, 495)
 		if r.guest.get("ready", false):
@@ -381,11 +404,16 @@ static func _sailing(h, r) -> void:
 				"action",
 				21
 			)
+		elif finished or s.river.clock >= Freight.BELLS:
+			var gate := "看过闸水路" if r.next_region >= 0 else "挑下一段商路"
+			if s.river.leaf == Routes.endpoint(s):
+				gate = "看%s航线" % r.sheet.outlet_label
+			h._button("gate", Rect2(1033, 882, 496, 66), gate + "    G", true, "action", 21)
 		elif not s.river.extra and r.letter.targets:
 			var line: String = "捎信  ·  " + r.letter.title
 			if r.letter.actions:
 				line = "回信  ·  " + r.letter.title
-			elif _salt_offer(r):
+			elif _salt_offer(r) and s.cargo["盐"] > 0:
 				line = "葛嫂收一包盐，出 7 文  ·  看信"
 			h._button("read_note", Rect2(1033, 882, 496, 66), line, true, "quiet", 20)
 		else:
@@ -440,6 +468,15 @@ static func _sailing(h, r) -> void:
 				tip = "想顺路赚 5 文？按 E 多买一包盐，先停银鱼汊。"
 			else:
 				tip = "盐刚好够交单。匀给葛嫂就缺一包。"
+	elif r.stocking >= 0:
+		var lot: Dictionary = r.supplies[r.stocking]
+		var bill: Dictionary = r.bills[r.stocking]
+		go = "去备货    空格"
+		tip = "靠岸按 %d 装%s，花 %d 文。" % [r.stocking + 1, lot.label, lot.cost]
+		if plan.arrival + r.distance(target, bill.to) > bill.time:
+			tip = "从这里再去%s会误单，可另找货源。" % r.place(bill.to)
+		elif s.coins < lot.cost:
+			tip = "装%s需 %d 文，还差 %d 文。" % [lot.label, lot.cost, lot.cost - s.coins]
 	elif r.passenger_at(target):
 		tip = "到埠后找%s  ·  %s" % [r.guest.name, r.guest.action]
 	elif target in r.letter.targets and not plan.late:
@@ -473,8 +510,11 @@ static func _landing(h, r) -> void:
 		and r.state.coins >= 4
 		and Market.market(r.state)[3].stock >= 2
 	):
-		var trail: String = "按 N 选下一段。" if r.next_region < 0 else "出闸后去%s。" % r.place(10)
-		msg = "按 1 装两包盐，花 4 文。空格走 2 刻，收 18 文。" + trail
+		msg = "点左下货单或按 1 装两包盐。空格送到鱼鲞街，净赚 14 文。"
+	elif r.dest == 10:
+		msg = "空格过闸去%s。按 Esc 收线，留在本埠。" % r.place(10)
+	elif r.express >= 0 and r.can_board:
+		msg = "货已齐，空格直送%s。想捎客，开船前按 P。" % r.place(r.dest)
 	var p: int = r.mouse_quay
 	if p >= 0 and p < 10 and p != r.state.step % 10:
 		var path := Freight.trip(r.state, p)

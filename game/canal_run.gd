@@ -42,6 +42,8 @@ var letter := {}
 var route := {}
 var next_bill := ""
 var express := -1
+var stocking := -1
+var supplies: Array[Dictionary] = []
 var duration := 1.
 var heading := ""
 var mouse_quay := -1
@@ -95,7 +97,9 @@ func open(g, restoring := false) -> void:
 	sheet.scale = g.chart.scale
 	g.desk.viewport.add_child(sheet)
 	_arrive(not restoring)
-	if fresh and not restoring:
+	# The first two waybills are local. Choose a downstream reach when
+	# ready to leave, or open the register early with N.
+	if fresh and not restoring and not g.story.inland():
 		_network()
 
 
@@ -112,6 +116,7 @@ func _arrive(persist := true) -> void:
 	dest = -1
 	route = {}
 	express = -1
+	stocking = -1
 	mouse_quay = -1
 	fair_draft.clear()
 	page = "landing"
@@ -130,6 +135,11 @@ func _arrive(persist := true) -> void:
 func _sync_desk() -> void:
 	stop = rules.current(state)
 	bills = Market.orders(state)
+	supplies.clear()
+	for order in bills:
+		supplies.append(_supply(order))
+	if stocking >= 0 and (stocking >= supplies.size() or supplies[stocking].get("at", -1) != dest):
+		stocking = -1
 	charter = Freight.Charters.offer(state)
 	letter = Letters.note(state)
 	var n: Dictionary = state.river.net
@@ -201,7 +211,7 @@ func place(i: int) -> String:
 	return Canal.STOPS[state.river.leaf * 10 + i][1]
 
 
-func _select(i: int, ticket := -1) -> void:
+func _select(i: int, ticket := -1, source := -1) -> void:
 	if state.step == 80 or i < 0 or i > 10:
 		return
 	if i == 10 and next_region < 0 and state.river.leaf != Routes.endpoint(state):
@@ -210,6 +220,7 @@ func _select(i: int, ticket := -1) -> void:
 	page = "landing"
 	dest = -1 if i == state.step % 10 else i
 	express = ticket if dest >= 0 else -1
+	stocking = source if dest >= 0 else -1
 	_chart()
 	_refresh()
 
@@ -262,14 +273,43 @@ func tick(dt: float) -> void:
 		_arrive(false)
 
 
+# Quote once, from live remaining stock. Both paper copies must name the
+# same supplier, quantity and amount as the button the captain presses.
+func _supply(o: Dictionary) -> Dictionary:
+	if o.missing.is_empty() or o.late:
+		return {}
+	var here: int = state.step % 10
+	var stops: Array = o.sources.duplicate()
+	if here in stops:
+		stops.erase(here)
+		stops.push_front(here)
+	else:
+		stops.append(here)
+	for at in 10:
+		if at not in stops:
+			stops.append(at)
+	for at in stops:
+		var lot := Freight.bundle(state, o, at)
+		if lot:
+			lot.at = at
+			return lot
+	return {}
+
+
+func distance(a: int, b: int) -> int:
+	return Sheet.cost(state.river.leaf, a, b, state.river.net.reverse)
+
+
 func _order(i: int) -> void:
 	if i < 0 or i >= bills.size():
 		return
 	var o: Dictionary = bills[i]
-	if o.done or state.river.clock + Sheet.cost(state.river.leaf, state.step % 10, o.to) > o.time:
+	if o.done or state.river.clock + distance(state.step % 10, o.to) > o.time:
 		return
 	if o.available:
-		_commit("fulfil%d" % i)
+		var id := "fulfil%d" % i
+		if _commit(id) and page == "market":
+			Shop.deal(_g.hud, self, id)
 		return
 	if o.missing.is_empty():
 		_select(o.to, i)
@@ -284,18 +324,29 @@ func _order(i: int) -> void:
 		_refresh()
 		return
 	var here: int = state.step % 10
-	var lot := Freight.bundle(state, o)
-	if not lot.is_empty() and (here in o.sources or not _has_source(o)):
-		if dest >= 0:
-			_select(here)
-		if not _commit("batch%d" % i):
-			notice = "现钱不够，先卖点货。" if state.coins < lot.cost else "货舱不够，先腾几格。"
-			page = "market"
-			_refresh()
-		elif bills[i].missing.is_empty() and here != o.to:
-			_select(o.to, i)
+	var lot: Dictionary = supplies[i]
+	if lot.is_empty():
+		notice = "这批货已断市。看看工坊和拍场。"
+		_refresh()
 		return
-	_find_goods(o)
+	if lot.at != here:
+		_select(lot.at, -1, i)
+		return
+	if state.coins < lot.cost:
+		notice = "备货还差 %d 文，先卖点货。" % (lot.cost - state.coins)
+		page = "market"
+		_refresh()
+		return
+	if not _commit("batch%d" % i):
+		return
+	# Buying authorises just this lot. Even a second supplier needs a
+	# separate departure and purchase, with the chance to redraw the route.
+	if bills[i].missing.is_empty():
+		_select(o.to, i)
+	elif supplies[i]:
+		_select(supplies[i].at, -1, i)
+	else:
+		_select(here)
 
 
 func load_size(o: Dictionary) -> int:
@@ -312,20 +363,6 @@ func space_needed(o: Dictionary) -> int:
 	return need
 
 
-func _find_goods(o: Dictionary) -> void:
-	for candidate in o.sources:
-		if not Freight.bundle(state, o, candidate).is_empty():
-			_select(candidate)
-			return
-	for candidate in 10:
-		if not Freight.bundle(state, o, candidate).is_empty():
-			_select(candidate)
-			return
-	_select(o.to)
-	notice = "这批货已断市。看看工坊和拍场。"
-	_refresh()
-
-
 # Never substitute a detour for the chosen destination. The cargo stays
 # aboard until the player gives it away or explicitly confirms delivery.
 func detour() -> Dictionary:
@@ -333,27 +370,19 @@ func detour() -> Dictionary:
 		return {}
 	var best := {}
 	var here: int = state.step % 10
-	var reach: int = state.river.leaf
 	for q in letter.targets:
 		if q == here or q == dest:
 			continue
-		var leg := Sheet.cost(reach, here, q)
+		var leg := distance(here, q)
 		if state.river.clock + leg > Freight.BELLS:
 			continue
-		var cost := leg + Sheet.cost(reach, q, dest)
+		var cost := leg + distance(q, dest)
 		var delta: int = cost - route.cost
 		if best and best.extra <= delta:
 			continue
 		var late: bool = state.river.clock + cost > bills[express].time
 		best = {"quay": q, "extra": delta, "late": late}
 	return best
-
-
-func _has_source(o: Dictionary) -> bool:
-	for candidate in o.sources:
-		if not Freight.bundle(state, o, candidate).is_empty():
-			return true
-	return false
 
 
 func close(purchased := false) -> void:
@@ -553,7 +582,7 @@ func _pick(i: int) -> void:
 				if page == "deals":
 					page = "landing"
 				_refresh()
-		"landing":
+		"landing", "market":
 			_order(i)
 
 
@@ -690,6 +719,8 @@ func action(id: String) -> void:
 			_select(turn.quay)
 	elif id == "read_note":
 		_panel("letter")
+	elif id == "gate" and page == "landing":
+		_select(10)
 	elif id.begins_with("goto"):
 		_select(int(id.substr(4)))
 	elif id.begins_with("pick") or id.begins_with("bill"):

@@ -216,7 +216,12 @@ func _lessons() -> void:
 		var here: Vector2 = game.Chart.RIVER[i]
 		var goal: Vector2 = game.Chart.RIVER[i + 1]
 		_check(game.chart.tutorial == i and game.chart.marker == here, "river station %d" % i)
-		await _choose("river")
+		if i > 0:
+			_check(
+				game.story.briefed and game.chart.zoomed and game.desk.focused and game.tool == i,
+				"arrival readies the next tool without a separate briefing"
+			)
+		await _choose("river" if i == 0 else "talk")
 		_check(game.modal == "talk" and game.speaker == 0, "fisherman's lesson")
 		if i == 0:
 			await _choose("ask")

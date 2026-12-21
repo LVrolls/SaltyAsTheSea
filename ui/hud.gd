@@ -355,34 +355,45 @@ func _river() -> void:
 	var chapter: int = g.story.river
 	var who := 1 if chapter == 3 else 0
 	var briefing: bool = not g.story.briefed or chapter == 3
-	var planned: bool = not g.chart.route.is_empty()
+	var planned: bool = chapter < 3 and not g.chart.route.is_empty()
 	var verb: String = (
 		("与%s交谈" % Story.PEOPLE[who]) if briefing else ("顺流出发" if planned else "俯身看图")
 	)
 	var target: String = Story.STOPS[mini(3, chapter + 1)]
-	var tagline: String = ["纪伯指了指海图上画好的那片河口。", "柳堤下，鱼群正在抢水。", "前方的水闸已经打开。", "阿澜正替船行招揽脚力。"][chapter]
+	var tagline: String = [
+		"纪伯把鱼筐搁上船。第一趟，送活鱼去柳堤。", "柳堤的鱼卖完了。下一站，旧水闸。", "旧水闸开了，过了浅滩就是白帆港。", "阿澜正替船行招揽脚力。"
+	][chapter]
+	var step: String = Story.STOPS[chapter]
+	var hint: String = tagline if briefing else g.message
+	var line: String = tagline if briefing else Story.LESSONS[chapter][1]
+	if not briefing and chapter == 2 and not g.chart.strokes.is_empty():
+		line = "下回过闸，看见这笔就知道该绕开了。走，去白帆港！"
+	if planned:
+		step = "航线已定  ·  " + target
+		hint = "按空格或点「顺流出发」，前往%s。" % target
+		line = ["趁鱼还活蹦乱跳，咱们走！", "看，闸门开了。", "过了闸，找阿澜打听买船的事。"][chapter]
 	if g.desk.focused:
 		_box(Rect2(0, 0, 1600, 86), INK, GOLD, 0)
 		if g.has_menu:
 			_button("menu", Rect2(583, 20, 139, 45), "菜单   F10", true, "quiet", 17)
-		_type(47, 55, "陆地篇    /    " + Story.STOPS[chapter], 27, WHITE, 500, 0, true)
+		_type(47, 55, "河口    /    " + Story.STOPS[chapter], 27, WHITE, 320, 0, true)
 		_button(
 			"estuary",
 			Rect2(949, 20, 261, 45),
-			"白帆海  /  看全图" if g.chart.zoomed else "白帆海  /  放大河口",
+			"看白帆海全图" if g.chart.zoomed else "放大河口",
 			true,
-			"paper",
+			"quiet",
 			18
 		)
-		_button("loupe", Rect2(741, 20, 193, 45), "观物镜  L", true, "chosen")
+		_button("loupe", Rect2(741, 20, 193, 45), "观物镜  L", true, "quiet")
 		_button("help", Rect2(1224, 20, 155, 45), "航海手册", true, "quiet")
-		_button("view", Rect2(1394, 20, 171, 45), "回到座位  Tab", true, "chosen", 17)
+		_button("view", Rect2(1394, 20, 171, 45), "回到座位  Tab", true, "quiet", 17)
 		Gear.frame(self, Rect2(1171, 112, 394, 834))
 		_face(who, Rect2(1418, 167, 115, 115))
 		_tag(377, Story.PEOPLE[who] + "  ·  " + Story.JOBS[who])
 		_line(1203, 409, 325)
 		_type(1204, 468, Story.LESSONS[chapter][0], 28, WHITE, 333, 0, true)
-		_wrap(1204, 534, tagline, 21, FOAM, 330)
+		_wrap(1204, 512, line, 21, FOAM, 330)
 		# Follow the river on the inset without repeating the lesson below it.
 		for i in 4:
 			var at := Vector2(1238 + i * 86, 664)
@@ -397,28 +408,40 @@ func _river() -> void:
 				draw_texture_rect(EMBLEM, Rect2(at - Vector2(22, 61), Vector2(44, 44)), false)
 			_type(at.x - 40, at.y + 40, Story.STOPS[i], 17, color, 80, 1, i == chapter)
 		if not briefing and not planned:
-			_button("talk", Rect2(1204, 806, 328, 68), "再听一次", true, "chosen")
+			_button("talk", Rect2(1263, 823, 210, 48), "再听一次", true, "quiet", 18)
+			if not g.chart.zoomed:
+				step = "回到河口"
+				hint = "点上方「放大河口」，继续画图。"
+			elif g.modal == "":
+				var cue := preload("res://ui/river_guide.gd").guide(self)
+				if g.chart.draft.is_empty():
+					step = cue
+				else:
+					step = "画航线" if chapter == 1 else "给暗桩做记号"
+					hint = cue
 		else:
-			_button("river", Rect2(1204, 806, 328, 68), verb, true, "action", 24)
-		_center(Rect2(1200, 885, 335, 34), "航向  /  " + target if chapter < 3 else "去行栈挣船钱", 17, DIM)
+			_button("river", Rect2(1204, 806, 328, 68), verb + "   空格", true, "action", 24)
+		_center(
+			Rect2(1200, 885, 335, 34), "下一站  /  " + target if chapter < 3 else "去行栈挣船钱", 17, DIM
+		)
 		Gear.frame(self, Rect2(49, 793, 1091, 148))
-		_type(83, 849, Story.STOPS[chapter], 29, GOLD, 329, 0, true)
-		_type(83, 900, g.lesson_help() if briefing else g.message, 22, WHITE, 800)
-		if chapter < 3:
+		_type(83, 849, step, 29, GOLD, 800, 0, true)
+		_type(83, 900, hint, 22, WHITE, 800)
+		if chapter < 3 and (planned or not g.chart.strokes.is_empty()):
 			_button("tool4", Rect2(924, 833, 179, 61), "撤销  ·  右键", true, "quiet", 17)
 		return
 	_header(Story.STOPS[chapter], "白帆海  ·  芦叶舟")
 	if chapter == 3:
 		verb = "续跑运河   C" if not g.story.canal.is_empty() else "去行栈"
 	Gear.chest(self, true)
-	Gear.pennant(self, "trial", 591, "暴风试航", "B", Gear.RED, Gear.STORM)
+	Gear.pennant(self, "trial", 591, "暴风试航", "B", Gear.TEAL, Gear.STORM)
 	_slip(Rect2(210, 848, 1180, 135))
 	_face(who, Rect2(232, 867, 96, 96))
 	_type(357, 903, Story.PEOPLE[who], 26, INK, 150, 0, true)
 	_type(465, 901, Story.LESSONS[chapter][0], 19, Color("88391b"), 484, 0, true)
 	_line(357, 915, 707)
-	_type(357, 951, tagline if briefing else g.message, 22, INK, 705)
-	_tab("river", Rect2(1102, 879, 262, 74), verb, Color("963520"), 24)
+	_type(357, 951, hint, 22, INK, 705)
+	_tab("river", Rect2(1102, 879, 262, 74), verb + ("   空格" if chapter < 3 else ""), RED, 22)
 
 
 func _slip(r: Rect2) -> void:
@@ -437,8 +460,26 @@ func _move_buttons(r: Rect2) -> void:
 	var enabled: bool = g.can_sail()
 	var w := (r.size.x - 10) * .5
 	_cruise_area = Rect2(r.position.x + w + 10, r.position.y, w, r.size.y)
-	_button("step", Rect2(r.position, Vector2(w, r.size.y)), "航 行", enabled, "action", 20)
-	_button("cruise", _cruise_area, "加速航行  F", enabled, "chosen", 18)
+	_sail_or_guide(Rect2(r.position, Vector2(w, r.size.y)), enabled, false)
+	if g.can_coast():
+		_button("coast", _cruise_area, "弃牌快航  F", true, "chosen", 18)
+	else:
+		_button("cruise", _cruise_area, "加速航行  F", enabled, "chosen", 18)
+
+
+func _sail_or_guide(area: Rect2, ready: bool, port: bool) -> void:
+	if ready or v.food == 0:
+		_button(
+			"step",
+			area,
+			"继续航行" if port else "航 行",
+			ready,
+			"quiet" if port else "action",
+			17 if port else 20
+		)
+		return
+	var verb := "摆船" if g.story.pending else ("定向" if g.chart.route.is_empty() else "出牌")
+	_button("helm_help", area, ("续航先" if port else "如何") + verb, true, "quiet", 17)
 
 
 func _chart_view() -> void:
@@ -758,8 +799,15 @@ func _sailing() -> void:
 	_tab("stores", Rect2(1414, 679, 122, 47), "交易  E", Color("21615c"), 17)
 	_wrap(1200, 767, _advice(), 18, GOLD, 337)
 	if g.nav.port != "":
-		_button("dock", Rect2(1200, 826, 336, 55), "靠港卸货", true, "action", 23)
-		_button("step", Rect2(1200, 897, 164, 42), "继续航行", g.can_sail(), "quiet", 17)
+		_button(
+			"dock",
+			Rect2(1200, 826, 336, 55),
+			"靠港卸货   +%d 银" % v.loot if v.loot else "空舱靠港",
+			true,
+			"action",
+			23
+		)
+		_sail_or_guide(Rect2(1200, 897, 164, 42), g.can_sail(), true)
 		_button("retire", Rect2(1375, 897, 161, 42), "放弃本轮", true, "quiet", 16)
 	else:
 		_move_buttons(Rect2(1200, 826, 336, 65))
@@ -767,17 +815,11 @@ func _sailing() -> void:
 
 
 func _advice() -> String:
-	if g.nav.port != "":
-		return "卸货结算，或摆船后继续。" if g.story.pending else "卸货结算，或继续航行。"
-	if g.story.pending:
-		return "选「摆船」，点图放下船棋。" if g.tool != 7 else "红叉记原目标。看水流，点图摆船。"
-	if g.nav.route.is_empty():
-		if g.tool not in [0, 1]:
-			return "选「定向」，再点虚线圈内的目标。"
-		return "在船棋的虚线圈内选下段目标。"
-	if not v.can_move():
-		return "先打一张消耗行动点的牌。"
-	return "本段将耗一份补给。"
+	if g.blocked_hint != "":
+		return g.blocked_hint
+	if _cruise_hint and g.can_coast():
+		return "放弃本回合出牌，补给 −1。"
+	return g.sail_hint()
 
 
 func _cards() -> void:
@@ -901,14 +943,15 @@ func _dialogue() -> void:
 			"先用船上的货物换。货不够，才动用你攒的银币。新船能多装四份货，船体和补给也各多两格。",
 			"星图馆认船上的航历。只挪船棋可换不来海图。"
 		][i]
-	_wrap(662, 708, copy, 21, WHITE, 616)
+	_wrap(662, 708, copy, 23 if g.story.inland() else 21, WHITE, 616)
+	var accept: String = data[2] + ("   空格" if g.story.inland() else "")
 	var enabled: bool = i != 2 or g.story.ship == 2 or g.story.can_build(v)
 	_button("ask", Rect2(662, 824, 180, 57), "回到正题" if g.alternate else "再问一句", true, "quiet", 18)
 	_button("back", Rect2(853, 824, 134, 57), "稍后", true, "quiet", 18)
 	_button(
 		"agree",
 		Rect2(1000, 824, 296, 57),
-		data[2] if enabled else "需要 3 货或 4 银币",
+		accept if enabled else "需要 3 货或 4 银币",
 		enabled,
 		"action",
 		20

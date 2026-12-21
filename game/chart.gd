@@ -12,6 +12,7 @@ const RIVER := [Vector2(-2.725, .6), Vector2(-1.875, -.125), Vector2(-.95, .425)
 var official := false
 var tutorial := -1
 var last_target := Vector2.INF
+var fix_to := Vector2.INF
 var range_limit := 2.5
 var planning := true
 var strokes: Array[PackedVector2Array] = []
@@ -140,8 +141,18 @@ func _stroke(
 		_ink_run(run, tint, width, quill)
 
 
-func _circle_of_reach() -> void:
-	var center := pixel(marker)
+func fix_line(origin: Vector2, dest: Vector2) -> void:
+	var limited := origin.move_toward(dest, range_limit)
+	var a := pixel(origin)
+	var b := pixel(limited)
+	_circle_of_reach(a)
+	_stroke([a, b], Color(PAPER, .85), 6.)
+	draw_dashed_line(a, b, RUST, 3.5, 9., true, true)
+	_target(a, 8., TEAL)
+	_target(b, 9., RUST)
+
+
+func _circle_of_reach(center := pixel(marker)) -> void:
 	var radius := range_limit * pixels_per_mile()
 	var count := clampi(roundi(TAU * radius / 13.0), 16, 350)
 	var lines := PackedVector2Array()
@@ -467,8 +478,3 @@ func _draw() -> void:
 	_visible_ink = {}
 	if contains(last_target):
 		_cross(pixel(last_target))
-	if tutorial >= 0 and tutorial < RIVER.size() - 1 and zoomed:
-		var goal := pixel(RIVER[tutorial + 1])
-		for i in 4:
-			draw_arc(goal, 21, PI * i * 0.5 + 0.15, PI * (i + 1) * 0.5 - 0.15, 16, RUST, 2, true)
-		_target(goal, 9, RUST)

@@ -13,6 +13,8 @@ const Sound = preload("res://game/sound.gd")
 const Save = preload("res://game/save.gd")
 const Story = preload("res://game/story.gd")
 const Atlas = preload("res://game/atlas.gd")
+const Flow = preload("res://game/sea_flow.gd")
+const FIX_DRAG := -3
 const PREVIEW_SECONDS := 10.
 const WELCOME := "从白帆港画出第一段航向。每次最远 2.5 海里。"
 # The table also runs on its own for isolated playtests.
@@ -79,6 +81,8 @@ var save := Save.new()
 var crew := 0
 var sponsor := false
 var audio_on := true
+var blocked_hint := ""
+var _hint_for := 0.
 var tool := 0
 var modal := ""
 var message := WELCOME
@@ -159,6 +163,8 @@ func _ready() -> void:
 	# immediately so the tray cannot slide under the tools for one frame.
 	desk.projection_changed.connect(tray.anchor_to_lens)
 	desk.projection_changed.connect(hand.anchor_to_lens)
+	desk.projection_changed.connect(_refresh_lesson)
+	chart.draw.connect(_preview_fix)
 	add_child(trial)
 	trial.setup(self)
 	add_child(loupe)
@@ -184,12 +190,21 @@ func _ready() -> void:
 			story.first_crossing = false
 	desk.place(chart.pixel(chart.marker), false)
 	_resting_view()
+	if story.inland() and story.briefed and story.river < 3 and chart.zoomed:
+		desk.set_focus(true, false)
 	_refresh(false)
 	if story.trading and modal == "":
 		river_run.open(self, true)
 
 
+func _refresh_lesson() -> void:
+	if story.inland() and not travelling:
+		hud.queue_redraw()
+
+
 func _refresh(persist := true) -> void:
+	if persist:
+		blocked_hint = ""
 	if modal == "canal":
 		river_run._refresh(persist)
 		return
@@ -299,9 +314,9 @@ func lesson_tool() -> int:
 
 func lesson_help() -> String:
 	return [
-		"点选柳堤，按「顺流出发」。",
+		"点一下红圈里的柳堤。",
 		"按住左键，从柳堤沿河画到旧水闸。",
-		"在浅滩旁画一笔，随后点白帆港。" if chart.strokes.is_empty() else "记号已留好。点选白帆港。",
+		"在红布旁按住左键，拖出一笔。" if chart.strokes.is_empty() else "记号已留好。点选白帆港。",
 		"找阿澜接货，沿运河挣船钱。"
 	][story.river]
 
@@ -313,6 +328,53 @@ func can_sail() -> bool:
 		and not chart.route.is_empty()
 		and remaining() <= chart.range_limit + .001
 	)
+
+
+func can_coast() -> bool:
+	return (
+		v.can_coast()
+		and not story.pending
+		and nav.port.is_empty()
+		and not chart.route.is_empty()
+		and remaining() <= chart.range_limit + .001
+	)
+
+
+func sail_hint() -> String:
+	if _drag == FIX_DRAG and chart.fix_to.is_finite():
+		var span := _drag_to.distance_to(chart.fix_to)
+		if span > chart.range_limit + .0001:
+			return "超出航程，取 %s 海里" % chart.range_limit
+		return "松开定向  ·  %.1f 海里" % span
+	return Flow.next(self)
+
+
+func _brief_hint(text: String) -> void:
+	blocked_hint = text
+	_hint_for = 2.8
+	hud.queue_redraw()
+
+
+func _helm_help() -> void:
+	if story.pending or chart.route.is_empty():
+		_set_tool(7 if story.pending else 0)
+		var at := (
+			chart.last_target if story.pending and chart.last_target.is_finite() else chart.marker
+		)
+		if not chart.contains(at):
+			chart.focus_on(at)
+		_refresh(false)
+	var tip := sail_hint()
+	if story.pending and v.food > 0:
+		tip = "红叉是目标，点图摆船"
+	elif can_coast():
+		tip = "按 F 弃牌快航，或先出牌"
+	elif v.ap == 2 and v.food > 0 and not chart.route.is_empty():
+		for i in [2, 0, 1, 3]:
+			if v.can_play(i) and v.cards[i].cost > 0:
+				tip = "可按 %d 出「%s」" % [i + 1, v.cards[i].title]
+				break
+	_brief_hint(tip)
 
 
 func set_view(value: bool) -> void:
@@ -370,7 +432,7 @@ func _hand_input(event: InputEvent) -> void:
 		elif not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			hand.track(event.position, _can_drop(event.position))
 			var index := hand.held
-			var play := hand.wants_play() and v.can_play(index)
+			var play := hand.wants_play()
 			_put_back_card()
 			if play:
 				act("card%d" % index)
@@ -424,6 +486,9 @@ func _input(event: InputEvent) -> void:
 		and event.keycode == KEY_F10
 	):
 		_pause()
+		return
+	if _drag == FIX_DRAG:
+		_fix_input(event)
 		return
 	if modal in ["wreck", "dive"]:
 		salvage.input(self, event)
@@ -513,7 +578,13 @@ func _input(event: InputEvent) -> void:
 	if modal == "exchange" and exchange.handle(event):
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_I and modal == "crossing":
+		if (
+			story.inland()
+			and modal == "talk"
+			and event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]
+		):
+			act("agree")
+		elif event.keycode == KEY_I and modal == "crossing":
 			act("pilotage")
 		elif event.keycode == KEY_M and modal == "print":
 			act("back")
@@ -598,20 +669,20 @@ func _input(event: InputEvent) -> void:
 		elif event.keycode == KEY_J and not story.inland():
 			act("journal")
 		elif event.keycode == KEY_F and v.phase == "sailing":
-			act("cruise")
+			act("coast" if can_coast() else "cruise")
 		elif event.keycode == KEY_SPACE:
 			if story.inland():
 				act("river")
 				return
 			match v.phase:
 				"port":
-					act("begin")
+					act("view" if chart.route.is_empty() and not desk.focused else "begin")
 				"sailing":
 					act("step")
 				_:
 					act("home")
 		elif event.keycode >= KEY_1 and event.keycode <= KEY_5 and not _right_down:
-			if v.can_play(event.keycode - KEY_1):
+			if v.phase == "sailing":
 				act("card%d" % (event.keycode - KEY_1))
 		elif event.is_action_pressed("ui_undo"):
 			act("tool4")
@@ -756,7 +827,7 @@ func _input(event: InputEvent) -> void:
 			elif prop != "":
 				_instrument(prop)
 			elif on_sheet(event.position):
-				_on_paper(desk.paper_at(event.position), event.shift_pressed)
+				_on_paper(desk.paper_at(event.position), true)
 
 
 func _start_pan(shift: bool, at: Vector2) -> void:
@@ -822,8 +893,12 @@ func _notification(what: int) -> void:
 		and modal == "exchange"
 	):
 		exchange.cancel_drag()
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _drag != -1:
+	if (
+		what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT]
+		and _drag != -1
+	):
 		_drag = -1
+		chart.fix_to = Vector2.INF
 		_refresh(false)
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _right_down:
 		_right_down = false
@@ -847,7 +922,7 @@ func _near_stop(point: Vector2, i: int) -> bool:
 	)
 
 
-func _on_paper(local: Vector2, _insert := false) -> void:
+func _on_paper(local: Vector2, mouse_press := false) -> void:
 	var point := chart.point(local)
 	if story.inland():
 		if not story.briefed or story.river == 3:
@@ -857,6 +932,9 @@ func _on_paper(local: Vector2, _insert := false) -> void:
 			tool = lesson_tool()
 			chart.drafting_route = tool == 1
 			chart.draft = PackedVector2Array([local])
+			hud.queue_redraw()
+			chart.queue_redraw()
+			desk.redraw()
 			return
 		if _near_stop(point, story.river + 1):
 			chart.route.assign([Chart.RIVER[story.river + 1]])
@@ -916,12 +994,59 @@ func _on_paper(local: Vector2, _insert := false) -> void:
 		6:
 			_erase(local)
 		7:
+			if mouse_press and story.pending:
+				_drag = FIX_DRAG
+				_drag_to = point
+				_last_drag = desk.screen_for(local)
+				chart.fix_to = Vector2.INF
+				blocked_hint = ""
+				return
 			_move_piece(point)
 		8, 9, 10, 11:
 			put_pin(tool - 8, point)
 			if not desk.focused:
 				tool = 7 if story.pending else 0
 	_refresh()
+
+
+# Press to estimate the ship's position. Optional drag lays the next leg on
+# the same sheet. A real pawn pickup still has its own move-only gesture.
+func _preview_fix() -> void:
+	if _drag != FIX_DRAG or not chart.fix_to.is_finite():
+		return
+	chart.fix_line(_drag_to, chart.fix_to)
+
+
+func _fix_input(event: InputEvent) -> void:
+	var cancel: bool = event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE
+	if event is InputEventMouseButton:
+		cancel = (
+			cancel or event.canceled or (event.button_index == MOUSE_BUTTON_RIGHT and event.pressed)
+		)
+		if not cancel and (event.button_index != MOUSE_BUTTON_LEFT or event.pressed):
+			return
+	elif not event is InputEventMouseMotion and not cancel:
+		return
+	var valid: bool = not cancel and _can_drop(event.position)
+	var dest := Vector2.INF
+	if valid and event.position.distance_to(_last_drag) > 10.:
+		var raw := chart.point(desk.paper_at(event.position))
+		dest = chart.snap_waypoint(raw)
+		if dest.distance_to(_drag_to) < .025:
+			dest = raw
+	if event is InputEventMouseMotion:
+		chart.fix_to = dest
+		chart.queue_redraw()
+		desk.redraw()
+		hud.queue_redraw()
+		return
+	_drag = -1
+	chart.fix_to = Vector2.INF
+	if valid:
+		_move_piece(_drag_to)
+		if dest.is_finite():
+			_plan([dest], false)
+	_refresh(valid)
 
 
 func put_pin(kind: int, point: Vector2) -> void:
@@ -999,8 +1124,9 @@ func _erase(local: Vector2) -> void:
 				return
 
 
-func _plan(points: Array) -> void:
-	_remember_route()
+func _plan(points: Array, remember := true) -> void:
+	if remember:
+		_remember_route()
 	chart.route.clear()
 	var last := chart.marker
 	var room := chart.range_limit
@@ -1027,6 +1153,8 @@ func _finish_stroke() -> void:
 	var points := chart.draft
 	chart.draft = PackedVector2Array()
 	if points.size() < 2:
+		if story.inland():
+			message = "按住左键拖到旧水闸，再松手。" if chart.drafting_route else "按住左键画一小笔。"
 		_refresh(false)
 		return
 	if chart.drafting_route:
@@ -1123,15 +1251,17 @@ func _play(index: int) -> void:
 		flight.discard(v.cards[2])
 	else:
 		hand.played(index)
-	action_result = "" if survey else v.note
 	if survey:
 		story.sight = nav.survey(crew == 0)
 		story.soundings(nav.region_id())
 		var added := story.record_survey(nav.sightings)
 		message = "测得「%s」· 已交星图馆存证。" % added if added != "" else "观测已写入航海日志。"
+		if not action_result.is_empty():
+			message = action_result + (" · 存证「%s」" % added if added != "" else "")
 		story.note("观测 · " + story.sight + (" · " + added if added != "" else ""))
 		sound.play("measure")
 	else:
+		action_result = v.note
 		message = v.note
 		sound.play("card")
 
@@ -1322,6 +1452,17 @@ func act(id: String) -> void:
 	if id in ["measure", "measure_card", "rule_lesson"]:
 		ruler.open(id == "rule_lesson")
 		return
+	if modal == "" and v.phase == "sailing":
+		if id.match("card?") and not v.can_play(int(id[-1])):
+			_brief_hint(Flow.card_reason(v, int(id[-1])))
+			return
+		if id == "helm_help" or (id in ["step", "cruise"] and not can_sail()):
+			_helm_help()
+			return
+		if id == "coast":
+			if can_coast():
+				_depart(true, true)
+			return
 	var previous := v.phase
 	match id:
 		"fleet":
@@ -1414,6 +1555,7 @@ func act(id: String) -> void:
 			if not story.briefed or story.river == 3:
 				_talk(1 if story.river == 3 else 0)
 			elif chart.route.is_empty():
+				chart.zoomed = true
 				message = lesson_help()
 				set_view(true)
 			else:
@@ -1730,7 +1872,10 @@ func _take_river() -> void:
 	var start := _river_miles(story.river)
 	_frames = [{"distance": start, "course": 0., "estimated": chart.marker, "view": _view()}]
 	story.river += 1
-	story.briefed = false
+	# The next short instruction is printed beside the river. The full
+	# conversation remains available, including on a mid-passage reload.
+	story.briefed = story.river < 3
+	chart.zoomed = true
 	chart.marker = Chart.RIVER[story.river]
 	chart.route.clear()
 	_undo.clear()
@@ -1743,11 +1888,11 @@ func _take_river() -> void:
 		}
 	)
 	message = lesson_help()
-	_animate(true, false, 4.5)
+	_animate(true, fast_passages, .85 if fast_passages else 2.35)
 
 
-func _depart(fast: bool) -> void:
-	if not can_sail() or not chart.draft.is_empty() or _drag != -1:
+func _depart(fast: bool, coast := false) -> void:
+	if not (can_coast() if coast else can_sail()) or not chart.draft.is_empty() or _drag != -1:
 		return
 	var start := nav.distance
 	var planned: Vector2 = chart.route[-1]
@@ -1764,7 +1909,7 @@ func _depart(fast: bool) -> void:
 		return
 	if not v.cards[2].used and hand.visible:
 		flight.discard(v.cards[2])
-	v.advance(encounter)
+	v.advance(encounter, coast)
 	if story.restock(nav.port, v):
 		nav.hint = nav.hint.trim_suffix("，可以卸货。") + " · 已补满粮。"
 	if v.phase == "sailing":
@@ -1806,6 +1951,7 @@ func _depart(fast: bool) -> void:
 
 
 func _animate(river: bool, fast: bool, duration: float) -> void:
+	blocked_hint = ""
 	_right_down = false
 	hidden_ui = false
 	_lead = 0.
@@ -1835,6 +1981,11 @@ func _animate(river: bool, fast: bool, duration: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if not blocked_hint.is_empty():
+		_hint_for -= delta
+		if _hint_for <= 0.:
+			blocked_hint = ""
+			hud.queue_redraw()
 	if modal == "canal":
 		river_run.tick(minf(delta, .125))
 		return
@@ -1882,6 +2033,7 @@ func _tick(dt: float) -> void:
 		return
 	travelling = false
 	chart.passage.clear()
+	var fast_arrival := cruising
 	cruising = false
 	hud.clear_hover()
 	hidden_ui = false
@@ -1889,6 +2041,8 @@ func _tick(dt: float) -> void:
 	_resting_view()
 	if _river_animation:
 		tool = lesson_tool()
+		if story.river < 3:
+			desk.set_focus(true)
 	elif story.first_crossing and v.phase == "sailing":
 		story.first_crossing = false
 		modal = "crossing"
@@ -1896,7 +2050,7 @@ func _tick(dt: float) -> void:
 	_refresh(false)
 	sound.play("lost" if v.phase == "lost" else "arrive")
 	if not _river_animation and v.phase == "sailing" and modal == "":
-		flight.arrive(deck.current(v, nav.hint))
+		flight.arrive(deck.current(v, nav.hint), fast_arrival)
 
 
 func _open_charts(id: String) -> void:

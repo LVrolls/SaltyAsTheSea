@@ -283,8 +283,14 @@ func _lessons() -> void:
 func _river() -> void:
 	# Reach the port via the lessons so a real river mark predates the ruler ink.
 	for i in 3:
-		await _choose("river")
-		await _choose("agree")
+		if i == 0:
+			await _choose("river")
+			await _choose("agree")
+		else:
+			_check(
+				game.story.briefed and game.desk.focused and game.tool == i,
+				"next lesson ready on arrival"
+			)
 		game.desk.set_focus(true, false)
 		var goal := _paper(game.Chart.RIVER[i + 1])
 		if i > 0:

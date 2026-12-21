@@ -292,7 +292,7 @@ func draw_guide(h) -> void:
 	h._type(center.x - 70, center.y + 58, detail, 19, h.WHITE, 140, 1)
 	var action := "松手打出  ·  拖回手牌取消" if ready else "拖进海图松手出牌"
 	if not can:
-		action = "这张牌暂时无法打出"
+		action = h.g.Flow.card_reason(h.v, held)
 	h._type(441, 783, action + "     ◆     Esc 收回", 20, Color("ffe9ba"), 718, 1, true)
 	if not can:
 		return

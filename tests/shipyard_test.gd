@@ -170,8 +170,14 @@ func _village() -> void:
 func _river() -> void:
 	# Complete the lessons with real paper input so the checkpoint also contains ink.
 	for i in 3:
-		await _choose("river")
-		await _choose("agree")
+		if i == 0:
+			await _choose("river")
+			await _choose("agree")
+		else:
+			_check(
+				game.story.briefed and game.desk.focused and game.tool == i,
+				"next lesson ready on arrival"
+			)
 		game.desk.set_focus(true, false)
 		var goal: Vector2 = game.desk.screen_for(game.chart.pixel(game.Chart.RIVER[i + 1]))
 		if i > 0:

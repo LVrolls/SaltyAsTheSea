@@ -21,6 +21,7 @@ func _purchase() -> void:
 	check(q.stock == 3 and q.buy == 2, "three affordable bags of salt")
 	_shift_click("buy3")
 	check(s.cargo["盐"] == 3 and s.coins == 2, "one click buys the entire lot")
+	check(Shop._needed_for(r, "盐") == -1, "one spare bag can be sold without a warning")
 	check(s.receipts.size() == before + 3, "one receipt for each bag")
 	check(r.Market.market(s)[3].stock == 0, "lot sold out")
 	var chips: Array = g.hud.get_meta(Shop.FLIGHT, {}).get("chips", [])
@@ -60,7 +61,6 @@ func run():
 	await process_frame
 	g.act("river")
 	g.act("agree")
-	g.act("back")
 	key(KEY_E)
 	await process_frame
 	_purchase()

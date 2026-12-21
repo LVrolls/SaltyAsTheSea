@@ -91,8 +91,9 @@ func _passage(p: Vector2) -> void:
 func _run() -> void:
 	await _load_game()
 	for i in 3:
-		g.act("river")
-		g.act("agree")
+		if i == 0:
+			g.act("river")
+			g.act("agree")
 		if i == 1:
 			_paper(g.Chart.RIVER[1])
 			g.chart.draft.append(g.chart.pixel(g.Chart.RIVER[2]))

@@ -103,8 +103,11 @@ func _deck(h) -> void:
 	h._type(205, 38, "牌匣 D · %d" % h.v.discards.size(), 17, CREAM, 84, 0, true)
 	for x in [290, 295]:
 		h.draw_polyline([Vector2(x, 26), Vector2(x + 5, 31), Vector2(x, 36)], DAWN, 2., true)
-	_lookout(h, hint.get_slice(" · ", 1) if hint.contains(" · ") else hint)
-	_observation(h)
+	# Keep the whole report after the current, including any resupply at port.
+	var report := hint.split(" · ", true, 1)[-1]
+	var both: bool = h.g.story.sight != "" and h.g.action_result != ""
+	_lookout(h, report, both)
+	_observation(h, both)
 	_scale(h)
 	h.draw_set_transform(Vector2.ZERO)
 
@@ -145,7 +148,7 @@ func _flow(h, direction: int, swift: bool) -> void:
 			h.draw_line(barb, barb - u * 4. + wing * 5., DAWN, 2., true)
 
 
-func _lookout(h, report: String) -> void:
+func _lookout(h, report: String, both: bool) -> void:
 	var label := "现在可见"
 	var color := TEAL
 	var clue := report.trim_suffix("。").trim_prefix("引水员领过旧河道，")
@@ -162,23 +165,26 @@ func _lookout(h, report: String) -> void:
 		color = OXIDE
 	elif clue.begins_with("已抵") or clue.begins_with("引水员领回"):
 		label = "到港"
-		clue = clue.replace("引水员领回", "已回")
+		clue = clue.replace("引水员领回", "已回").replace("已补满粮", "补给已满")
 	elif clue == "已过故乡西岸":
 		label = "引水员"
 	elif h.v.event_key == "start":
 		label = "白帆港"
-	h._box(Rect2(15, 65, 75, 26), color, Color.TRANSPARENT, 2)
-	h._center(Rect2(15, 65, 75, 26), label, 16, CREAM, true)
-	h._type(97, 85, clue, 19, INK, 202, 0, true)
-	h._line(15, 96, 283, Color("99603599"))
+	var tag := Rect2(15, 63, 75, 20) if both else Rect2(15, 65, 75, 26)
+	h._box(tag, color, Color.TRANSPARENT, 2)
+	h._center(tag, label, 16, CREAM, true)
+	h._type(97, tag.get_center().y + 7, clue, 19, INK, 202, 0, true)
+	h._line(15, 119 if both else 96, 283, Color("99603599"))
 
 
-func _observation(h) -> void:
+func _observation(h, both: bool) -> void:
 	var sight: String = h.g.story.sight
 	if not sight.is_empty():
-		h._box(Rect2(15, 101, 75, 33), Color("fff5c075"), TEAL, 2, 2)
-		h._type(46, 124, "观测", 17, TEAL, 39, 0, true)
-		var eye := Vector2(31, 117)
+		# When two cards are in play, reserve the last line for the other result.
+		var y := 85 if both else 101
+		h._box(Rect2(15, y, 75, 33), Color("fff5c075"), TEAL, 2, 2)
+		h._type(46, y + 23, "观测", 17, TEAL, 39, 0, true)
+		var eye := Vector2(31, y + 16)
 		for side in [-1, 1]:
 			h.draw_polyline(
 				[
@@ -192,11 +198,12 @@ func _observation(h) -> void:
 				true
 			)
 		_coin(h, eye, 3., TEAL)
-		h._type(97, 114, sight.get_slice(" · ", 0), 17, TEAL, 202)
-		h._type(97, 134, sight.get_slice(" · ", 1), 17, TEAL, 202)
-	else:
-		var note: String = h.g.action_result if h.g.action_result != "" else h.v.event_text
-		h._type(15, 124, note.trim_suffix("。"), 17, INK, 283, 1)
+		h._type(97, y + 13, sight.get_slice(" · ", 0), 17, TEAL, 202)
+		h._type(97, y + (31 if both else 33), sight.get_slice(" · ", 1), 17, TEAL, 202)
+		if not both:
+			return
+	var note: String = h.g.action_result if h.g.action_result != "" else h.v.event_text
+	h._type(15, 135 if both else 124, note.trim_suffix("。"), 17, INK, 283, 1)
 
 
 func _scale(h) -> void:
@@ -215,27 +222,20 @@ func _scale(h) -> void:
 	h._type(96, 161, tip, 17, CREAM, 158, 0, true)
 
 
-func _prompt(h, port: bool, ready: bool) -> String:
-	if port:
-		return "补给耗尽，请靠港卸货" if h.v.food == 0 else "已到港，可卸货结算"
-	if h.g.story.pending:
-		return "红叉是原目标，点图摆船"
-	if h.g.chart.route.is_empty():
-		return "在图上点选下一段目标"
-	if h.v.ap == 2:
-		return "先打出一张消耗行动点的牌"
-	if not ready:
-		return "请检查航程和补给"
-	if h.v.food == 1:
-		return "补给仅余一份，尽快靠港"
-	if h._cruise_hint:
+func _prompt(h, ready: bool, coast: bool) -> String:
+	if h.g.blocked_hint != "":
+		return h.g.blocked_hint
+	if h._cruise_hint and coast:
+		return "跳过出牌 · 补给 −1"
+	if h._cruise_hint and ready and h.g.nav.port == "" and h.v.food > 1:
 		return "加速只缩短航行动画"
-	return "航程 %.1f 海里   ·   补给 −1" % h.g.remaining()
+	return h.g.sail_hint()
 
 
 func _helm(h) -> void:
 	var port: bool = h.g.nav.port != ""
 	var ready: bool = h.g.can_sail()
+	var coast: bool = h.g.can_coast()
 	var plate := Rect2(1259, 789, 326, 193)
 	h._box(Rect2(1260, 796, 328, 193), SHADE, Color.TRANSPARENT, 22)
 	h._box(plate, Color("5c311c"), INK, 17, 4)
@@ -254,24 +254,32 @@ func _helm(h) -> void:
 	h._line(1281, 839, 281, Color("a9682a"))
 	for x in [1286, 1557]:
 		_bolt(h, Vector2(x, 823))
-	h._center(label.grow(-16), _prompt(h, port, ready), 18, INK, true)
-	var action := "dock" if port else "step"
+	h._center(label.grow_individual(-18, -3, -18, -3), _prompt(h, ready, coast), 22, INK, true)
+	var next := "摆船" if h.g.story.pending else ("定向" if h.g.chart.route.is_empty() else "出牌")
+	var action := "dock" if port else ("step" if ready else "helm_help")
+	var title := "靠港" if port else ("航行" if ready else next)
 	var c := Vector2(1347, 909)
-	_wheel(h, c, action, ready or port)
+	_wheel(h, c, action, title)
 	var fast := Rect2(1422, 857, 143, 51)
 	var quit := Rect2(1422, 916, 143, 40)
 	if port:
-		_key(h, Rect2(1422, 865, 143, 76), "step", "继续航行", ready)
+		var onward := Rect2(1422, 865, 143, 76)
+		if ready or h.v.food == 0:
+			_key(h, onward, "step", "继续航行", ready)
+		else:
+			_key(h, onward, "helm_help", "续航先" + next, true)
 	else:
 		h._cruise_area = fast
-		_key(h, fast, "cruise", "加速   F", ready)
+		if coast:
+			_key(h, fast, "coast", "弃牌快航  F", true)
+		else:
+			_key(h, fast, "cruise", "加速   F", ready)
 		_key(h, quit, "retire", "结束本轮", true)
 
 
-func _wheel(h, c: Vector2, id: String, enabled: bool) -> void:
-	var over: bool = h.hover == id and enabled
-	if enabled:
-		h.hits[id] = Rect2(c - Vector2(58, 57), Vector2(116, 114))
+func _wheel(h, c: Vector2, id: String, title: String) -> void:
+	var over: bool = h.hover == id
+	h.hits[id] = Rect2(c - Vector2(58, 57), Vector2(116, 114))
 	_coin(h, c + Vector2(0, 5), 56., SHADE)
 	for i in 8:
 		var u := Vector2.from_angle(i * TAU / 8. + .3927)
@@ -295,19 +303,22 @@ func _wheel(h, c: Vector2, id: String, enabled: bool) -> void:
 	_coin(h, c, 43., Color("5b2719"))
 	var pressed: bool = over and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	c.y -= 0 if pressed else (5 if over else 3)
-	var top := Color("b33c20") if enabled else Color("745848")
+	var top := TEAL if id == "helm_help" else Color("b33c20")
 	if over:
 		top = top.lightened(.14)
 	_coin(h, c, 42., top)
-	_rim(h, c, 40., DAWN if enabled else BRASS, 2.)
+	_rim(h, c, 40., DAWN, 2.)
 	_rim(h, c, 36., Color("ffdf8c75"))
 	h.draw_arc(c, 46., PI * 1.12, PI * 1.65, 22, Color("fff0b68a"), 2., true)
 	h.draw_arc(c, 37., PI * 1.08, PI * 1.85, 24, Color("ffe7ad99"), 2., true)
 	h.draw_arc(c, 38., .35, 2.65, 24, Color("67201099"), 3., true)
-	var fg := CREAM if enabled else Color("d8bf9f")
-	var dock := id == "dock"
-	h._center(Rect2(c - Vector2(35, 26), Vector2(70, 31)), "靠港" if dock else "航行", 24, fg, true)
-	h._center(Rect2(c + Vector2(-29, 3), Vector2(58, 24)), "卸货" if dock else "空格", 15, fg)
+	h._center(Rect2(c - Vector2(35, 26), Vector2(70, 31)), title, 24, CREAM, true)
+	h._center(
+		Rect2(c + Vector2(-29, 3), Vector2(58, 24)),
+		"卸货" if id == "dock" else ("提示" if id == "helm_help" else "空格"),
+		15,
+		CREAM
+	)
 
 
 func _key(h, r: Rect2, id: String, title: String, enabled: bool) -> void:
@@ -326,7 +337,7 @@ func _key(h, r: Rect2, id: String, title: String, enabled: bool) -> void:
 		col = Color("6e5947")
 	h._box(face.grow(-4), col.lightened(.13) if over else col, INK, 4, 1)
 	_wash(h, face.grow(-6), Color("fff0cd21"), Color("210e0736"))
-	if id == "cruise":
+	if id in ["cruise", "coast"]:
 		for x in [12, 19]:
 			var p := face.position + Vector2(x, face.size.y * .5)
 			h.draw_polyline(
@@ -335,7 +346,6 @@ func _key(h, r: Rect2, id: String, title: String, enabled: bool) -> void:
 				2.6,
 				true
 			)
-		face.position.x += 12
-	h._center(
-		face, title, 20 if id != "retire" else 17, CREAM if enabled else Color("d8bf9f"), true
-	)
+		face = face.grow_side(SIDE_LEFT, -20)
+	var size := 17 if id == "retire" else (18 if id == "coast" else 20)
+	h._center(face, title, size, CREAM if enabled else Color("d8bf9f"), true)

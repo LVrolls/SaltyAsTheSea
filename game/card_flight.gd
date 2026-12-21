@@ -35,6 +35,7 @@ var _record: Dictionary
 var _landing := LANDING
 var _shadows: Array[Panel] = []
 var _seconds := 0.
+var _fast_arrival := false
 var _origin := Vector2.ZERO
 var _start_scale := .77
 var _focal := 0.
@@ -159,7 +160,8 @@ func turn_over(data: Dictionary) -> void:
 	_show("case", data)
 
 
-func arrive(data: Dictionary) -> void:
+func arrive(data: Dictionary, fast := false) -> void:
+	_fast_arrival = fast
 	# Give the player's own pieces priority. Only use marks on the sheet.
 	_landing = LANDING
 	for mark in [_g.chart.marker, _g.chart.last_target]:
@@ -213,7 +215,7 @@ func stop() -> void:
 
 
 func _process(delta: float) -> void:
-	_seconds += delta
+	_seconds += delta * (2.5 if mode == "arrive" and _fast_arrival else 1.)
 	match mode:
 		"case":
 			if _seconds >= .69:
