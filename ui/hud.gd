@@ -340,7 +340,7 @@ func _travel_view() -> void:
 	draw_circle(marker, 8, WHITE, true, -1, true)
 	draw_circle(marker, 6.5, RED, true, -1, true)
 	draw_circle(marker - Vector2(2, 2), 2, GOLD, true, -1, true)
-	_button("skip", Rect2(x + 470, y + 15, 128, 42), "跳过本段  空格", true, "quiet", 16)
+	_button("skip", Rect2(x + 470, y + 15, 128, 42), "跳过动画  空格", true, "quiet", 16)
 	if g.cruising:
 		_button("stop", Rect2(x + 607, y + 15, 141, 42), "恢复常速  Esc", true, "plain", 16)
 
@@ -361,7 +361,7 @@ func _river() -> void:
 	)
 	var target: String = Story.STOPS[mini(3, chapter + 1)]
 	var tagline: String = [
-		"纪伯把鱼筐搁上船。第一趟，送活鱼去柳堤。", "柳堤的鱼卖完了。下一站，旧水闸。", "旧水闸开了，过了浅滩就是白帆港。", "阿澜正替船行招揽脚力。"
+		"纪伯想捎一筐鱼去柳堤，答应教你过闸。", "柳堤的鱼卖完了。下一站，旧水闸。", "旧水闸开了，过了浅滩就是白帆港。", "阿澜正替船行招揽脚力。"
 	][chapter]
 	var step: String = Story.STOPS[chapter]
 	var hint: String = tagline if briefing else g.message
@@ -371,7 +371,7 @@ func _river() -> void:
 	if planned:
 		step = "航线已定  ·  " + target
 		hint = "按空格或点「顺流出发」，前往%s。" % target
-		line = ["趁鱼还活蹦乱跳，咱们走！", "看，闸门开了。", "过了闸，找阿澜打听买船的事。"][chapter]
+		line = ["趁鱼还活蹦乱跳，咱们走！", "航线画好了，跟着水走。", "过了闸，找阿澜打听买船的事。"][chapter]
 	if g.desk.focused:
 		_box(Rect2(0, 0, 1600, 86), INK, GOLD, 0)
 		if g.has_menu:
@@ -432,7 +432,7 @@ func _river() -> void:
 		return
 	_header(Story.STOPS[chapter], "白帆海  ·  芦叶舟")
 	if chapter == 3:
-		verb = "续跑运河   C" if not g.story.canal.is_empty() else "去行栈"
+		verb = "续跑运河   C" if not g.story.canal.is_empty() else "去行栈   空格"
 	Gear.chest(self, true)
 	Gear.pennant(self, "trial", 591, "暴风试航", "B", Gear.TEAL, Gear.STORM)
 	_slip(Rect2(210, 848, 1180, 135))
@@ -461,7 +461,9 @@ func _move_buttons(r: Rect2) -> void:
 	var w := (r.size.x - 10) * .5
 	_cruise_area = Rect2(r.position.x + w + 10, r.position.y, w, r.size.y)
 	_sail_or_guide(Rect2(r.position, Vector2(w, r.size.y)), enabled, false)
-	if g.can_coast():
+	if g.can_restore_course():
+		_button("restore_course", _cruise_area, "撤销挪船", true, "chosen", 18)
+	elif g.can_coast():
 		_button("coast", _cruise_area, "弃牌快航  F", true, "chosen", 18)
 	else:
 		_button("cruise", _cruise_area, "加速航行  F", enabled, "chosen", 18)
@@ -808,10 +810,10 @@ func _sailing() -> void:
 			23
 		)
 		_sail_or_guide(Rect2(1200, 897, 164, 42), g.can_sail(), true)
-		_button("retire", Rect2(1375, 897, 161, 42), "放弃本轮", true, "quiet", 16)
+		_button("retire", Rect2(1375, 897, 161, 42), "放弃航次", true, "quiet", 16)
 	else:
 		_move_buttons(Rect2(1200, 826, 336, 65))
-		_button("retire", Rect2(1200, 905, 336, 37), "放弃本轮", true, "quiet", 16)
+		_button("retire", Rect2(1200, 905, 336, 37), "放弃航次", true, "quiet", 16)
 
 
 func _advice() -> String:
@@ -893,21 +895,34 @@ func _modal() -> void:
 		_:
 			_box(Rect2(508, 365, 584, 278), INK, GOLD, 9, 2)
 			var marking: bool = g.modal == "mark"
-			_type(564, 434, "给这里起个名字" if marking else "确定放弃本轮航行？", 27, GOLD, 468, 0, true)
+			_type(564, 434, "给这里起个名字" if marking else "确定放弃这次航程？", 27, GOLD, 468, 0, true)
 			if not marking:
-				_type(564, 498, "本轮货物将遗失，海图与已有银币保留。", 20, WHITE, 470)
+				_type(
+					564,
+					498,
+					"将失去 %d 份货物。海图和银币保留。" % v.loot if v.loot else "返回母港。海图和银币保留。",
+					20,
+					WHITE,
+					470
+				)
 			if marking and not g.story.inland() and g.v.phase in ["port", "sailing"]:
 				_type(565, 546, "地名可改，位置由你判断。落笔后可从这里继续量。", 17, FOAM, 470)
 				_button("back", Rect2(552, 552, 91, 55), "取消")
 				_button("mark_continue", Rect2(653, 552, 149, 55), "落笔接着量", true, "chosen", 19)
 			else:
-				_button("back", Rect2(565, 552, 220, 55), "取消")
+				_button(
+					"back",
+					Rect2(565, 552, 220, 55),
+					"取消" if marking else "继续本航次",
+					true,
+					"plain" if marking else "chosen"
+				)
 			_button(
 				"mark_ok" if marking else "confirm",
 				Rect2(812, 552, 220, 55),
-				"落笔" if marking else "放弃航行",
+				"落笔" if marking else "放弃航次",
 				true,
-				"action"
+				"action" if marking else "quiet"
 			)
 
 

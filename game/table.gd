@@ -340,7 +340,25 @@ func can_coast() -> bool:
 	)
 
 
+# The pawn can be moved even with a complete plan on the paper. Offer
+# recovery only while the last undo would actually restore that plan.
+func can_restore_course() -> bool:
+	return (
+		v.phase == "sailing"
+		and chart.route.is_empty()
+		and not _undo.is_empty()
+		and _undo.back().kind == "piece"
+		and not _undo.back().points.is_empty()
+	)
+
+
 func sail_hint() -> String:
+	if _drag >= 0:
+		return "挪动标记 · 右键取消"
+	if _drag == -2:
+		return "挪船会撤线 · 右键取消" if not chart.route.is_empty() else "只改估计船位，不开船"
+	if can_restore_course():
+		return "只挪了船棋，尚未开船"
 	if _drag == FIX_DRAG and chart.fix_to.is_finite():
 		var span := _drag_to.distance_to(chart.fix_to)
 		if span > chart.range_limit + .0001:
@@ -365,7 +383,9 @@ func _helm_help() -> void:
 			chart.focus_on(at)
 		_refresh(false)
 	var tip := sail_hint()
-	if story.pending and v.food > 0:
+	if can_restore_course():
+		tip = "点图定向，或右键撤销挪船"
+	elif story.pending and v.food > 0:
 		tip = "红叉是目标，点图摆船"
 	elif can_coast():
 		tip = "按 F 弃牌快航，或先出牌"
@@ -947,7 +967,23 @@ func _on_paper(local: Vector2, mouse_press := false) -> void:
 		tool = 2
 	if tool in [0, 7, 8, 9, 10, 11]:
 		var boat_size := clampf(chart.magnification, .48, 1.)
-		# Pick up the counter by its base, even when another tool is selected.
+		# Navigation picks the hull on top. A selected counter tool can
+		# still lift a flag tucked under it without moving the boat.
+		if (
+			v.phase == "sailing"
+			and tool in [0, 7]
+			and chart.contains(chart.marker)
+			and desk.piece_hit(
+				desk.screen_for(local), chart.pixel(chart.marker), 68. * boat_size, 25. * boat_size
+			)
+		):
+			_drag = -2
+			_drag_to = chart.marker
+			_last_drag = desk.screen_for(local)
+			desk.arrange(chart, _drag, _drag_to)
+			blocked_hint = ""
+			hud.queue_redraw()
+			return
 		if tool != 7:
 			for i in range(chart.pins.size() - 1, -1, -1):
 				if (
@@ -962,19 +998,6 @@ func _on_paper(local: Vector2, mouse_press := false) -> void:
 					desk.arrange(chart, _drag, _drag_to)
 					hud.queue_redraw()
 					return
-		if (
-			v.phase == "sailing"
-			and tool in [0, 7]
-			and chart.contains(chart.marker)
-			and desk.piece_hit(
-				desk.screen_for(local), chart.pixel(chart.marker), 68. * boat_size, 25. * boat_size
-			)
-		):
-			_drag = -2
-			_drag_to = chart.marker
-			_last_drag = desk.screen_for(local)
-			desk.arrange(chart, _drag, _drag_to)
-			return
 	match tool:
 		0:
 			if story.pending:
@@ -1079,7 +1102,7 @@ func _move_piece(p: Vector2) -> void:
 	chart.route.clear()
 	story.pending = false
 	tool = 0
-	message = "推定船位已落子。现在可画下一段航向。"
+	message = "航线已收起，右键撤销挪船。" if can_restore_course() else "已放下船棋，点图定向。"
 	sound.play("place")
 
 
@@ -1228,11 +1251,20 @@ func _undo_last() -> void:
 	message = "已撤销上一步。"
 
 
+# Compass words describe the first leg drawn on paper, never the hidden position.
+func planned_heading() -> String:
+	for point: Vector2 in chart.route:
+		var leg: Vector2 = point - chart.marker
+		if not leg.is_zero_approx():
+			return Hud.HEADINGS[posmod(roundi(leg.angle() / (PI / 4.)), 8)]
+	return ""
+
+
 func _plan_message() -> void:
 	if chart.route.is_empty():
 		message = "从船棋画下一段航向，最远 %s 海里。" % chart.range_limit
 		return
-	var text := "计划 %.2f 海里。" % remaining()
+	var text := "计划向%s，航程 %.2f 海里。" % [planned_heading(), remaining()]
 	if _clipped:
 		text += "已在航程上限处截断。"
 	elif v.phase == "port" and bonus():
@@ -1412,7 +1444,7 @@ func act(id: String) -> void:
 	if travelling:
 		if id == "skip":
 			_lead = 0.
-			_tick(_duration)
+			_tick(_duration, true)
 		elif id == "stop" and cruising:
 			cruising = false
 			_segment_elapsed *= 2.5
@@ -1453,6 +1485,13 @@ func act(id: String) -> void:
 		ruler.open(id == "rule_lesson")
 		return
 	if modal == "" and v.phase == "sailing":
+		if id == "restore_course":
+			if can_restore_course() and _drag == -1:
+				_undo_last()
+				message = "已还原船棋和航线。"
+				sound.play("place")
+				_refresh()
+			return
 		if id.match("card?") and not v.can_play(int(id[-1])):
 			_brief_hint(Flow.card_reason(v, int(id[-1])))
 			return
@@ -2003,7 +2042,7 @@ func _process(delta: float) -> void:
 	_tick(minf(delta, .125))
 
 
-func _tick(dt: float) -> void:
+func _tick(dt: float, skipped := false) -> void:
 	_clock += dt
 	_segment_elapsed += dt
 	var t := clampf(_segment_elapsed / _duration, 0., 1.)
@@ -2049,7 +2088,7 @@ func _tick(dt: float) -> void:
 		_checkpoint()
 	_refresh(false)
 	sound.play("lost" if v.phase == "lost" else "arrive")
-	if not _river_animation and v.phase == "sailing" and modal == "":
+	if not skipped and not _river_animation and v.phase == "sailing" and modal == "":
 		flight.arrive(deck.current(v, nav.hint), fast_arrival)
 
 

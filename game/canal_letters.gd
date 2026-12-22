@@ -2,6 +2,7 @@ extends RefCounted
 ## The fifth bowl. A letter is an invitation to land at a particular quay.
 ## Reading it, passing through a quay and leaving a leaf cost no story progress.
 ## Only act() writes to the run. The caller records and replays that decision.
+const GE_PRICE := 7
 const Market = preload("res://game/canal_market.gd")
 const Water = preload("res://game/waterways.gd")
 
@@ -141,7 +142,9 @@ static func _supper(s: Dictionary, m: Dictionary) -> Dictionary:
 	var work := "找葛嫂拿碗样" if friend else "给葛嫂送一包盐"
 	var ge := _offer(1, "印下鱼尾", "葛嫂抖开纸，鱼尾巴还在动。", {"host": "ge"}, 2, 1)
 	if not friend:
-		ge = _offer(1, "匀盐给葛嫂", "银鱼下了缸。葛嫂把碗样塞进你袖口。", {"host": "ge"}, 7, 0, "盐", 0, "upper_fish")
+		ge = _offer(
+			1, "匀盐给葛嫂", "银鱼下了缸。葛嫂把碗样塞进你袖口。", {"host": "ge"}, GE_PRICE, 0, "盐", 0, "upper_fish"
+		)
 	return _letter(
 		"第五只碗",
 		greeting + "去银鱼汊%s，或去锅巴巷帮小满摆桌。" % work,

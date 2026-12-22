@@ -44,6 +44,7 @@ var next_bill := ""
 var express := -1
 var stocking := -1
 var supplies: Array[Dictionary] = []
+var local_lots: Array[Dictionary] = []
 var duration := 1.
 var heading := ""
 var mouse_quay := -1
@@ -136,8 +137,11 @@ func _sync_desk() -> void:
 	stop = rules.current(state)
 	bills = Market.orders(state)
 	supplies.clear()
+	local_lots.clear()
 	for order in bills:
-		supplies.append(_supply(order))
+		var lot := _supply(order)
+		supplies.append(lot)
+		local_lots.append(_alongside(order, lot))
 	if stocking >= 0 and (stocking >= supplies.size() or supplies[stocking].get("at", -1) != dest):
 		stocking = -1
 	charter = Freight.Charters.offer(state)
@@ -300,8 +304,45 @@ func distance(a: int, b: int) -> int:
 	return Sheet.cost(state.river.leaf, a, b, state.river.net.reverse)
 
 
-func _order(i: int) -> void:
+# The named supplier remains the free route preview. A second, priced
+# offer appears only when the present quay can fill the whole shortfall.
+func _alongside(order: Dictionary, supplier: Dictionary) -> Dictionary:
+	var here: int = state.step % 10
+	if not supplier or supplier.at == here or space_needed(order) > Market.capacity(state):
+		return {}
+	var local := Freight.bundle(state, order)
+	if not local or local.items.size() != space_needed(order) - rules.used(state):
+		return {}
+	if state.river.clock + distance(here, order.to) > order.time:
+		return {}
+	local.at = here
+	return local
+
+
+func salt_offer() -> bool:
+	return (
+		state.step in [0, 1]
+		and state.river.net.lap == 0
+		and 1 in letter.targets
+		and not (state.flags.has("upper_fish") or state.flags.has("upper_scale"))
+	)
+
+
+func spare_salt() -> Dictionary:
+	if not salt_offer() or state.step != 0 or state.cargo["盐"] != 2:
+		return {}
+	if (dest != 1 and express != 0) or bills[0].done or bills[0].late:
+		return {}
+	if state.river.clock + distance(0, 1) + distance(1, bills[0].to) > bills[0].time:
+		return {}
+	var salt: Dictionary = Market.market(state)[3]
+	return salt if salt.can_buy else {}
+
+
+func _order(i: int, local := false) -> void:
 	if i < 0 or i >= bills.size():
+		return
+	if local and not local_lots[i]:
 		return
 	var o: Dictionary = bills[i]
 	if o.done or state.river.clock + distance(state.step % 10, o.to) > o.time:
@@ -324,7 +365,7 @@ func _order(i: int) -> void:
 		_refresh()
 		return
 	var here: int = state.step % 10
-	var lot: Dictionary = supplies[i]
+	var lot: Dictionary = local_lots[i] if local else supplies[i]
 	if lot.is_empty():
 		notice = "这批货已断市。看看工坊和拍场。"
 		_refresh()
@@ -701,6 +742,9 @@ func action(id: String) -> void:
 	if flying:
 		if id in ["canal_skip", "back", "canal_close"]:
 			tick(5.)
+		elif id == "market" and dest >= 0 and dest < 10:
+			tick(5.)
+			_panel("market")
 		return
 	if page == "heirloom":
 		if heirloom.action(_g, id):
@@ -717,6 +761,17 @@ func action(id: String) -> void:
 		var turn := detour()
 		if turn:
 			_select(turn.quay)
+	elif id == "spare_salt" and page == "landing":
+		if spare_salt() and _commit("buy3"):
+			_select(1)
+	elif id in ["local0", "local1"] and page in ["landing", "market"]:
+		_order(int(id[-1]), true)
+	elif id in ["resume0", "resume1"] and page == "letter":
+		var i := int(id[-1])
+		if i < bills.size() and bills[i].missing.is_empty() and not bills[i].available:
+			_order(i)
+	elif id == "market_here" and page == "landing":
+		_panel("market")
 	elif id == "read_note":
 		_panel("letter")
 	elif id == "gate" and page == "landing":

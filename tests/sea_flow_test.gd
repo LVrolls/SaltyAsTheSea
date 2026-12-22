@@ -110,6 +110,7 @@ func _launch(reverse: bool) -> void:
 	_check(
 		g.can_sail() and g.hud.hits.has("step") and g.v.ap == 0, "sailing costs no action points"
 	)
+	_check(g.hud.shows("向东航行"), "confirm direction from the drawn course before sailing")
 	_key(KEY_SPACE)
 	await _finish_leg()
 	_check(g.action_result == "" and g.story.sight == "", "new hand clears old observations")

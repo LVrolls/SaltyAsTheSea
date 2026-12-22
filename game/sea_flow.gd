@@ -7,7 +7,7 @@ static func next(g) -> String:
 	if not g.nav.port.is_empty():
 		return _port(g)
 	if g.story.pending:
-		return "点图摆船，拖动可定向" if g.tool == 7 else "切回摆船，再点海图"
+		return "红叉是目标 · 点图摆船" if g.tool == 7 else "切回摆船，再点海图"
 	if g.chart.route.is_empty():
 		if g.tool == 1:
 			return "从船棋出发，拖画航线"
@@ -40,8 +40,8 @@ static func _hand(g) -> String:
 	if v.food == 1:
 		return "仅剩一份补给，尽快靠港"
 	if v.ap == 0:
-		return "可航行，不耗行动点"
-	return "航程 %.1f 海里   ·   补给 −1" % g.remaining()
+		return "向%s航行 · 不耗行动点" % g.planned_heading()
+	return "向%s %.1f 海里 · 补给 −1" % [g.planned_heading(), g.remaining()]
 
 
 static func card_reason(v, index: int) -> String:

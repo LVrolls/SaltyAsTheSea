@@ -225,6 +225,10 @@ func _scale(h) -> void:
 func _prompt(h, ready: bool, coast: bool) -> String:
 	if h.g.blocked_hint != "":
 		return h.g.blocked_hint
+	if h.hover == "retire":
+		return "放弃后，货物全部丢失" if h.v.loot else "放弃航次，返回母港"
+	if h.hover == "step" and ready:
+		return "航行到下回合 · 补给 −1"
 	if h._cruise_hint and coast:
 		return "跳过出牌 · 补给 −1"
 	if h._cruise_hint and ready and h.g.nav.port == "" and h.v.food > 1:
@@ -270,11 +274,13 @@ func _helm(h) -> void:
 			_key(h, onward, "helm_help", "续航先" + next, true)
 	else:
 		h._cruise_area = fast
-		if coast:
+		if h.g.can_restore_course():
+			_key(h, fast, "restore_course", "撤销挪船", true)
+		elif coast:
 			_key(h, fast, "coast", "弃牌快航  F", true)
 		else:
 			_key(h, fast, "cruise", "加速   F", ready)
-		_key(h, quit, "retire", "结束本轮", true)
+		_key(h, quit, "retire", "放弃航次", true)
 
 
 func _wheel(h, c: Vector2, id: String, title: String) -> void:

@@ -7,13 +7,15 @@ extends SceneTree
 ## down:x,y hover:x,y up:x,y allow intermediate drag shots. Prefix mouse
 ## actions with "r" for the right button. Wait and delay values are in ms.
 ## Each run uses a fresh save. Replay with more actions to continue a run.
-## Use a separate output folder per run. Only steps.txt and PNGs are for review.
+## For one continuous session use --live --start village|canal|helm --out NEW_DIR.
+## After 000.jpg, submit 001.in and wait for 001.jpg. See docs/盲玩工具.md.
 
 const Table = preload("res://table.tscn")
 const Save = preload("res://game/save.gd")
 const VIEW := Vector2(1600, 1000)
 
 var slot := "user://bench-%d-%d.save" % [OS.get_process_id(), Time.get_ticks_usec()]
+var live := false
 var start := "village"
 var output := "/tmp/playbench"
 var delay := 450
@@ -21,7 +23,6 @@ var shots := PackedStringArray()
 var actions := PackedStringArray()
 var pointer := Vector2.ZERO
 var buttons := 0
-var log_file: FileAccess
 
 
 func _initialize() -> void:
@@ -34,6 +35,9 @@ func _arguments() -> bool:
 	while i < args.size():
 		var arg := args[i]
 		i += 1
+		if arg == "--live":
+			live = true
+			continue
 		if not arg.begins_with("--"):
 			if arg.count(":") != 1:
 				return false
@@ -56,6 +60,15 @@ func _arguments() -> bool:
 				delay = value.to_int()
 			_:
 				return false
+	if live:
+		return (
+			start in ["village", "canal", "helm"]
+			and output.is_absolute_path()
+			and args.has("--out")
+			and actions.is_empty()
+			and not args.has("--shots")
+			and not args.has("--delay")
+		)
 	for j in shots.size():
 		var n := shots[j]
 		if not n.is_valid_int() or n.to_int() < 0 or n.to_int() > actions.size():
@@ -66,26 +79,39 @@ func _arguments() -> bool:
 
 func _run() -> void:
 	if DisplayServer.get_name() == "headless":
-		printerr("A graphical display is required to capture PNGs.")
+		printerr("A graphical display is required to capture frames.")
 		quit(2)
 		return
 	if not _arguments():
 		printerr(
-			"Usage: --start village|hand|practice|yard --out DIR [--shots 0,2] [--delay MS] ACTION ..."
+			(
+				"Usage: --start village|hand|practice|yard --out DIR [--shots 0,2] [--delay MS] ACTION ...\n"
+				+ "   or: --live --start village|canal|helm --out NEW_ABSOLUTE_DIR"
+			)
 		)
 		quit(2)
 		return
-	if DirAccess.make_dir_recursive_absolute(output) == OK:
-		log_file = FileAccess.open(output.path_join("steps.txt"), FileAccess.WRITE)
-	if not log_file:
-		printerr("Cannot write output directory.")
-		quit(2)
-		return
+	var log_file: FileAccess
+	if live:
+		# Claim this directory exclusively. Old input files must never drive a new game.
+		if DirAccess.dir_exists_absolute(output) or DirAccess.make_dir_absolute(output) != OK:
+			printerr("Live mode needs a new directory under an existing parent: ", output)
+			quit(2)
+			return
+	else:
+		if DirAccess.make_dir_recursive_absolute(output) == OK:
+			log_file = FileAccess.open(output.path_join("steps.txt"), FileAccess.WRITE)
+		if not log_file:
+			printerr("Cannot write output directory.")
+			quit(2)
+			return
 	var game := Table.instantiate()
 	game.save = Save.new(slot)
-	seed(12345)
-	game.v._rng.seed = 12345
-	if start in ["hand", "yard"]:
+	seed(7184 if live else 12345)
+	game.v._rng.seed = 7187 if live else 12345
+	if start == "canal":
+		game.story.river = 3
+	if start in ["hand", "yard", "helm"]:
 		# Set up a captain at the port with an eastbound route before _ready.
 		game.story.river = 4
 		game.story.briefed = true
@@ -97,9 +123,16 @@ func _run() -> void:
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var ok: bool = root.get_camera_3d() != null and not game.hud.hits.is_empty()
-	if ok and start == "hand":
+	if ok and start == "canal":
+		_key(KEY_SPACE)
+		_key(KEY_SPACE)
+		ok = game.modal == "canal"
+	elif ok and start in ["hand", "helm"]:
 		_key(KEY_SPACE)
 		ok = game.v.phase == "sailing" and game.v.turn == 1
+		if start == "helm":
+			game.nav._rng.seed = 1
+			game.v._rng.seed = 1
 	elif ok and start == "yard":
 		_key(KEY_E)
 		ok = game.modal == "ship"
@@ -111,23 +144,41 @@ func _run() -> void:
 		ok = game.modal == "exchange" and game.exchange.practice
 	if not ok:
 		printerr("Cannot open the requested starting scene.")
+	elif live:
+		ok = await _play_live()
+	else:
+		ok = await _replay(log_file)
+	if log_file:
+		log_file.close()
+	game.queue_free()
+	await process_frame
+	var save_path := ProjectSettings.globalize_path(slot)
+	for path in [save_path, save_path + ".new"]:
+		if FileAccess.file_exists(path) and DirAccess.remove_absolute(path) != OK:
+			printerr("Cannot remove temporary save: ", path)
+			ok = false
+	quit(0 if ok else 1)
+
+
+func _perform(action: String, delay_ms := 0) -> bool:
+	var kind := action.get_slice(":", 0)
+	var value := action.get_slice(":", 1)
+	if not _input_action(kind, value):
+		return false
+	await process_frame
+	var ms := value.to_int() if kind == "wait" else delay_ms
+	if ms > 0:
+		await create_timer(ms / 1000.0).timeout
+	return true
+
+
+func _replay(log_file: FileAccess) -> bool:
 	for i in range(actions.size() + 1):
-		if not ok:
-			break
-		var label := start
-		var ms := delay
-		if i > 0:
-			var action := actions[i - 1]
-			label = action.get_slice(":", 0)
-			if not _input_action(label, action.get_slice(":", 1)):
-				printerr("Invalid input at step %d." % i)
-				ok = false
-				break
-			if label == "wait":
-				ms = action.get_slice(":", 1).to_int()
-		await process_frame
-		if ms > 0:
-			await create_timer(ms / 1000.0).timeout
+		var action := "wait:%d" % delay if i == 0 else actions[i - 1]
+		var label := start if i == 0 else action.get_slice(":", 0)
+		if not await _perform(action, delay):
+			printerr("Invalid input at step %d." % i)
+			return false
 		await RenderingServer.frame_post_draw
 		var line := "%03d  %s" % [i, label]
 		if shots.is_empty() or str(i) in shots:
@@ -135,24 +186,80 @@ func _run() -> void:
 			var frame := root.get_texture().get_image()
 			if frame == null or frame.save_png(output.path_join(file)) != OK:
 				printerr("Cannot capture step %d." % i)
-				ok = false
-				break
+				return false
 			line += "  " + file
 		log_file.store_line(line)
 		log_file.flush()
 		print(line)
-	log_file.close()
-	game.queue_free()
-	await process_frame
-	if FileAccess.file_exists(slot):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(slot))
-	quit(0 if ok else 1)
+	return true
 
 
-func _input_action(kind: String, value: String) -> bool:
+func _play_live() -> bool:
+	for i in 120:
+		var base := output.path_join("%03d" % i)
+		var line := "wait:0"
+		if i > 0:
+			# Freeze game time and avoid rendering while the player studies the image.
+			var deadline := Time.get_ticks_msec() + 720000
+			while not FileAccess.file_exists(base + ".in"):
+				if Time.get_ticks_msec() >= deadline:
+					printerr("Timed out waiting for ", base, ".in")
+					return false
+				OS.delay_msec(85)
+			var file := FileAccess.open(base + ".in", FileAccess.READ)
+			if not file or file.get_length() > 4096:
+				printerr("Unreadable or oversized input: ", base, ".in")
+				return false
+			line = file.get_as_text().strip_edges()
+			file.close()
+			if line == "quit":
+				return true
+		var batch := line.split(" ", false)
+		if _valid_batch(batch):
+			for action in batch:
+				await _perform(action)
+			await process_frame
+			await RenderingServer.frame_post_draw
+		else:
+			printerr("Invalid input, skipped entire step: ", base, ".in")
+		var target := base + ".jpg"
+		var temp := target + ".part"
+		var frame := root.get_texture().get_image()
+		if (
+			frame == null
+			or FileAccess.file_exists(temp)
+			or frame.save_jpg(temp, 0.95) != OK
+			or FileAccess.file_exists(target)
+			or DirAccess.rename_absolute(temp, target) != OK
+		):
+			printerr("Cannot publish ", target)
+			return false
+		print("%03d.jpg" % i)
+	return true
+
+
+func _valid_batch(batch: PackedStringArray) -> bool:
+	if batch.is_empty() or batch.size() > 32:
+		return false
+	var remaining := 10000
+	for action in batch:
+		var kind := action.get_slice(":", 0)
+		var value := action.get_slice(":", 1)
+		if action.count(":") != 1 or not _input_action(kind, value, true):
+			return false
+		if kind == "wait":
+			remaining -= value.to_int()
+			if remaining < 0:
+				return false
+	return true
+
+
+func _input_action(kind: String, value: String, check_only := false) -> bool:
 	if kind == "wait":
 		return value.is_valid_int() and value.to_int() >= 0
 	if kind == "text":
+		if check_only:
+			return true
 		for ch in value:
 			var press := InputEventKey.new()
 			press.unicode = ch.unicode_at(0)
@@ -165,12 +272,13 @@ func _input_action(kind: String, value: String) -> bool:
 		var code := OS.find_keycode_from_string(value)
 		if code in [KEY_NONE, KEY_UNKNOWN]:
 			return false
-		_key(code)
+		if not check_only:
+			_key(code)
 		return true
-	return _mouse_action(kind, value)
+	return _mouse_action(kind, value, check_only)
 
 
-func _mouse_action(kind: String, value: String) -> bool:
+func _mouse_action(kind: String, value: String, check_only: bool) -> bool:
 	var button := MOUSE_BUTTON_LEFT
 	if kind.begins_with("r"):
 		kind = kind.substr(1)
@@ -183,7 +291,9 @@ func _mouse_action(kind: String, value: String) -> bool:
 	for item in coords:
 		if not item.is_valid_float() or not is_finite(item.to_float()):
 			return false
-	# With canvas_items, the texture reports the logical size. The PNG and
+	if check_only:
+		return true
+	# With canvas_items, the texture reports the logical size. The image and
 	# window share physical pixels, including any letterboxing.
 	var size := Vector2(root.size)
 	var scale_factor := minf(size.x / VIEW.x, size.y / VIEW.y)

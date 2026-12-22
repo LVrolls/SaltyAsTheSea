@@ -265,7 +265,7 @@ func _opening():
 	key(KEY_SPACE)
 	check(r.flying and s.step == 1, "departure commits destination")
 	prior = s.duplicate(true)
-	for code in [KEY_1, KEY_R, KEY_E, KEY_T, KEY_L, KEY_J, KEY_G, KEY_N, KEY_P]:
+	for code in [KEY_1, KEY_R, KEY_T, KEY_L, KEY_J, KEY_G, KEY_N, KEY_P]:
 		key(code)
 	mouse(boat, MOUSE_BUTTON_LEFT, true)
 	mouse(boat, MOUSE_BUTTON_LEFT, false)

@@ -342,8 +342,19 @@ static func _order(h, r, i: int, o: Dictionary, places: Array, planned: String) 
 	)
 	h._type(x + 426, y + 51, "酬  %d 文" % o.pay, 28, stamp, 188, 1, true)
 	var trust := "信义 +%d" % o.rep if o.rep else "现钱结清"
-	h._type(x + 426, y + 85, trust, 20, INK, 188, 1)
-	var action := Rect2(x + 432, y + 104, 181, 57)
+	var local: Dictionary = r.local_lots[i]
+	if local:
+		h._button(
+			"local%d" % i,
+			Rect2(x + 432, y + 62, 181, 49),
+			"本埠装齐 %d 文" % local.cost,
+			local.cost <= s.coins,
+			"paper",
+			18
+		)
+	else:
+		h._type(x + 426, y + 85, trust, 20, INK, 188, 1)
+	var action := Rect2(x + 432, y + 115, 181, 49) if local else Rect2(x + 432, y + 104, 181, 57)
 	if closed:
 		var tint := RED if o.late else GREEN
 		h.draw_set_transform(action.get_center(), -.073)
@@ -370,12 +381,15 @@ static func _order(h, r, i: int, o: Dictionary, places: Array, planned: String) 
 			active = false
 		elif lot:
 			if lot.at != s.step % 10:
-				label = "去%s备货" % r.place(lot.at)
+				var full: bool = lot.items.size() == r.space_needed(o) - r.rules.used(s)
+				label = (
+					"去%s %d 文" % [r.place(lot.at), lot.cost] if full else "去%s先备货" % r.place(lot.at)
+				)
 			elif lot.cost > s.coins:
 				label = "差 %d 文" % (lot.cost - s.coins)
 				active = false
 			else:
-				label = "装%s · %d文" % [lot.label, lot.cost]
+				label = "装%s · 花%d文" % [lot.label, lot.cost]
 		elif o.missing:
 			label = "已断货"
 			active = false
@@ -499,8 +513,11 @@ static func draw(h, r) -> void:
 		0,
 		true
 	)
-	var tip := "指向货单比价，点地名看航线  ·  右侧价签或按 1、2 办单"
-	if orders.all(func(o): return o.done or o.late):
+	var tip := "指向货单比价  ·  外埠先看航线，到埠再买"
+	if r.spare_salt():
+		var ge: int = r.Letters.GE_PRICE
+		tip = "银鱼汊葛嫂单收一包盐 %d 文，净赚 %d 文。上面是货栈价。" % [ge, ge - r.spare_salt().buy]
+	elif orders.all(func(o): return o.done or o.late):
 		tip = "本段货单已结束，仍可买卖散货。"
 	h._type(730, 599, tip, 19, PAPER, 724, 2)
 	for i in orders.size():
