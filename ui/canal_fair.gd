@@ -22,10 +22,11 @@ const CARGO := {
 	"盐": Color("6f7982"),
 	"木": Color("934026")
 }
+const Quotes = preload("res://game/river_quotes.gd")
 const TITLES := {"配载": "配载  ·  货板入舱", "竞拍": "竞拍  ·  四封暗标", "开坊": "开坊  ·  借料做工", "闯滩": "闯滩  ·  两汊押运"}
 const HELP := {
 	"配载": "点右边挑货板，再点船格落下金钉。点已装的板取回。",
-	"竞拍": "在每批货的钱串上点选出价。再点同一枚撤标，落标不花钱。",
+	"竞拍": "点铜钱出价，换钱改价，再点撤标。可投多批，中标才付钱。",
 	"开坊": "按顺序点单，先用公料，不足才用舱货。回礼可接下一单。",
 	"闯滩": "点牌过滩，暗礁会撞断护缆。无缆再撞，丢掉这趟全部脚钱。",
 }
@@ -157,7 +158,8 @@ static func _footer(
 	var closed := Fair.done(s)
 	if closed:
 		line = Fair.progress(s).result
-		tip = "这笔生意已办妥。"
+		if Fair.title(s) != "竞拍":
+			tip = "这笔生意已办妥。"
 	h._type(151, 855, line, 25, GOLD, 980, 0, true)
 	h._type(153, 891, tip, 20, h.WHITE, 980)
 	h._button(
@@ -182,7 +184,7 @@ static func draw(h, r) -> void:
 		"配载":
 			_packing(h, s, d, closed)
 		"竞拍":
-			_auction(h, s, d, closed)
+			_auction(h, s, d, closed, r.bid_quotes, Quotes.outstanding(r))
 		"开坊":
 			_workshop(h, s, d, closed)
 		"闯滩":
@@ -421,104 +423,147 @@ static func _packing(h, s: Dictionary, d: Dictionary, closed: bool) -> void:
 	_footer(h, s, line, tip, "交船领钱" if info.rep else "照此交船", Fair.claim("配载", d.values), info.n > 0)
 
 
-static func _auction(h, s: Dictionary, d: Dictionary, closed: bool) -> void:
+# Only the three prices with distinct winning odds are strung on the cord.
+static func _bid_coins(
+	h, s: Dictionary, lot: Dictionary, i: int, x: int, price: int, total: int
+) -> void:
+	var first: int = lot.lo + 1 - int(Fair.priority(s))
+	var preview := price
+	var cord := Vector2(x + 29, 630)
+	for offset in [0, 3]:
+		var start := cord + Vector2(0, offset)
+		h.draw_line(start, start + Vector2(254, 0), BROWN if offset else WAX, 3, true)
+	for k in 3:
+		var amount := first + k
+		var id := "fair_ui_price_%d_%d" % [i, amount]
+		var picked := amount == price
+		var over: bool = h.hover == id
+		var mid := Vector2(x + 66 + k * 90, 629)
+		h.hits[id] = Rect2(mid - Vector2(42, 40), Vector2(84, 111))
+		if over:
+			preview = amount
+		if picked or over:
+			mid.y -= 6
+		var face := WAX if picked else (LIT if over else GOLD)
+		var ink: Color = h.WHITE if picked else BROWN
+		h.draw_circle(mid + Vector2(0, 4), 31, BROWN, true, -1, true)
+		h.draw_circle(mid + Vector2(0, 2), 30, Color("b67329"), true, -1, true)
+		h.draw_circle(mid, 30, face, true, -1, true)
+		h.draw_arc(mid, 28, 0, TAU, 48, LIT, 2, true)
+		h.draw_arc(mid, 24, 0, TAU, 48, ink, 1.3, true)
+		for side in [-1, 1]:
+			h._diamond(mid + Vector2(19 * side, 0), 2, ink)
+		h._center(Rect2(mid - Vector2(20, 20), Vector2(40, 40)), str(amount), 29, ink, true)
+		var odds: String = ["", "33%", "67%", "稳中"][Fair.chance(s, lot, amount)]
+		h._type(mid.x - 40, 693, odds, 21, WAX if picked else INK, 80, 1, true)
+	var label := "已投" if price else "稳中需"
+	if preview == 0:
+		preview = first + 2
+	elif preview != price:
+		label = "试投"
+	var selected := price > 0 and price == preview
+	var text := "%s %d 文   ·   差价 %+d 文" % [label, preview, total - preview]
+	var panel := Rect2(x + 18, 711, 276, 56)
+	h._box(panel, TEAL if selected else Color("e5c795"), Color("ae864e"))
+	h._center(panel, text, 21, h.WHITE if selected else INK, true)
+
+
+static func _bid_quote(h, x: int, lot: Dictionary, q: Dictionary, local: bool) -> void:
+	# Overlapping parcels leave room for the full price, even for a pair.
+	for j in lot.count:
+		_crate(h, Vector2(x + 22 + 16 * j, 421 + (lot.count - 1 - j) * 13), 72, lot.good, false)
+	var where := "本埠现卖" if local else "%s  ·  %d 刻" % [q.place, q.cost]
+	h._type(x + 112, 452, where, 21, INK, 182, 1, true)
+	h._type(x + 112, 490, "整批收 %d 文" % q.total, 25, TEAL, 182, 1, true)
+	var compare := "本埠整批 %d 文" % q.home if not local else "不用开船"
+	if q.late > 0:
+		compare += "  ·  夜航最多 %d 文" % q.late
+	h._type(x + 17, 537, compare, 20, WAX if q.late else INK, 278, 1)
+
+
+static func _bid_result(
+	h, x: int, i: int, price: int, rival: int, won: bool, q: Dictionary, local: bool
+) -> void:
+	var mine := "你出 %d 文" % price if price else "未投标"
+	h._type(x + 17, 591, "%s    ·    同行 %d 文" % [mine, rival], 22, INK, 278, 1, true)
+	var stamp := Rect2(x + 84, 614, 144, 67)
+	var ink := WAX if won else INK
+	h._box(stamp, Color.TRANSPARENT, ink, 3, 3)
+	h._box(stamp.grow(-6), Color.TRANSPARENT, ink, 2)
+	h._center(stamp, "中  标" if won else ("落  标" if price else "未  投"), 29, ink, true)
+	var panel := Rect2(x + 18, 711, 276, 56)
+	if won and q.aboard:
+		var label := "本埠卖价" if local else "看%s航线" % q.place
+		h._button("bid_route%d" % i, panel, label, true, "chosen", 22)
+	else:
+		h._center(panel, "舱里已不足整批" if won else "未花钱", 20, INK)
+
+
+static func _auction(
+	h, s: Dictionary, d: Dictionary, closed: bool, quotes: Array, orders: String
+) -> void:
 	var trusted := Fair.priority(s)
-	var threshold: int = s.river.leaf + 1
 	var tie := "同价你先拿" if trusted else "同价归同行"
-	var advice := ""
-	var terms := "同行从标明的三档价里暗出一档，各占三分之一。     信义满 %d 同价优先，眼下%s。" % [threshold, tie]
-	h._type(144, 330, "揭标时" + tie + "。" if closed else terms, 21, h.WHITE, 1310, 1, true)
+	var terms := (
+		"同行三档出价机会均等   ·   信义满 %d 同价优先，现有 %d，%s   ·   散卖差价未扣夜航费"
+		% [Fair.threshold(s.river.leaf), s.reputation, tie]
+	)
+	if closed:
+		terms = "揭标时%s    ·    整批收价按当前行情计算" % tie
+	h._type(144, 326, terms, 22, h.WHITE, 1310, 1, true)
 	var cost := 0
 	var size := 0
-	var rates := Fair.Market.market(s)
+	var room := Fair.Market.capacity(s)
+	for good in Fair.GOODS:
+		room -= s.cargo[good]
+	var tip := orders if orders else "差价按整批散卖估算。换一枚铜钱改价，再点红钱撤标。"
+	var routes := 0
 	for i in d.sale.size():
 		var lot: Dictionary = d.sale[i]
+		var q: Dictionary = quotes[i]
+		var local: bool = q.at == s.step % 10
 		var price: int = d.values[i]
 		var x: int = 144 + 333 * i
-		var mid := x + 155
 		var tint: Color = CARGO[lot.good]
-		var rival := Fair.rival(s, lot, i)
-		var win := price + int(trusted) > rival
-		var selected := price > 0 and (not closed or win)
+		var rival := Fair.rival(s, lot, i) if closed else 0
+		var won := closed and price > 0 and price + int(trusted) > rival
 		if price:
 			cost += price
 			size += lot.count
-		var rect := Rect2(x, 358, 312, 429)
-		h._slip(rect)
-		h._box(Rect2(x + 15, 372, 282, 52), tint, tint.darkened(.4))
-		h._type(
-			x + 18,
-			407,
-			"%s标   ·   %s  ×  %d" % ["甲乙丙丁"[i], lot.good, lot.count],
-			25,
-			h.WHITE,
-			276,
-			1,
-			true
+		h._slip(Rect2(x, 348, 312, 441))
+		var strip := Rect2(x + 15, 363, 282, 47)
+		h._box(strip, tint, tint.darkened(.4))
+		h._center(
+			strip, "%s标   ·   %s  ×  %d" % ["甲乙丙丁"[i], lot.good, lot.count], 25, h.WHITE, true
 		)
-		for j in lot.count:
-			var p := Vector2(mid - 48 - (lot.count - 1) * 48 + j * 96, 440)
-			_crate(h, p, 96, lot.good, false)
-		var unit: int = rates[Fair.GOODS.find(lot.good)].sell
-		h._type(x + 15, 569, "本埠回收每件 %d 文" % unit, 18, INK, 282, 1)
-		h._line(x + 24, 588, 264)
-		var message := "同行暗标    %d ~ %d 文" % [lot.lo, lot.hi]
+		for side in [-1, 1]:
+			_pin(h, strip.get_center() + Vector2(side * 122, 0), 5)
+		if not closed or (won and q.aboard):
+			_bid_quote(h, x, lot, q, local)
+		else:
+			for j in lot.count:
+				_crate(
+					h, Vector2(x + 104 - (lot.count - 1) * 55 + j * 110, 427), 104, lot.good, false
+				)
+		h._line(x + 22, 552, 268)
 		if closed:
-			message = "同行出价    %d 文" % rival
-		h._type(x + 14, 624, message, 22, WAX, 284, 1, true)
-		h.draw_line(Vector2(x + 37, 668), Vector2(x + 275, 668), BROWN, 4, true)
-		for j in range(1, 7):
-			var center := Vector2(x + 46 + (j - 1) * 44, 668)
-			var id := "fair_ui_price_%d_%d" % [i, j]
-			var chance := Fair.chance(s, lot, j)
-			var can: bool = chance > 0 and j <= lot.hi + 1 - int(trusted)
-			if can and not closed:
-				h.hits[id] = Rect2(center - Vector2(22, 26), Vector2(44, 52))
-			var color := GOLD if can else Color("b4a480")
-			if h.hover == id:
-				advice = "出 %d 文拿到这批%s的机会约为 %d%%。" % [j, lot.good, roundi(chance * 100. / 3.)]
-				if chance == 3:
-					advice = "出 %d 文，稳拿这批%s。" % [j, lot.good]
-				if price == j:
-					advice = "再点一次，撤下这批%s的标。" % lot.good
-			if price == j:
-				color = WAX
-			elif h.hover == id:
-				color = LIT
-			h.draw_circle(center + Vector2(0, 3), 20, BROWN, true, -1, true)
-			h.draw_circle(center, 20, color, true, -1, true)
-			h.draw_arc(center, 17, 0, TAU, 40, LIT if price == j else BROWN, 1.4, true)
-			h._type(
-				center.x - 18,
-				center.y + 7,
-				str(j),
-				21,
-				h.WHITE if price == j else BROWN,
-				36,
-				1,
-				true
-			)
-		var status := "未投标"
-		if price > 0:
-			var rate: String = ["", "33%", "67%", "必中"][Fair.chance(s, lot, price)]
-			if closed:
-				rate = "中标" if win else "落标"
-			status = "你出 %d 文    ·    %s" % [price, rate]
-		h._box(Rect2(x + 24, 713, 264, 49), TEAL if selected else Color("ddbd88"))
-		h._type(x + 26, 745, status, 20, h.WHITE if selected else INK, 260, 1, true)
+			_bid_result(h, x, i, price, rival, won, q, local)
+			if won and q.aboard:
+				routes += 1
+			continue
+		h._type(x + 15, 582, "同行暗标    %d ~ %d 文" % [lot.lo, lot.hi], 21, WAX, 282, 1, true)
+		_bid_coins(h, s, lot, i, x, price, q.total)
+	if closed:
+		tip = "点中标单查看航线或本埠卖价，不会自动卖货。" if routes else "收起标单，可回河图继续行船。"
+		_footer(h, s, "", tip, "", "", false)
+		return
 	var err := Fair.bid_error(s, d.sale, d.values)
-	var tip := err if err != "" else "按你的出价付款。铜色能投，灰色无胜算或用不着加价。"
-	if advice != "":
-		tip = advice
-	_footer(
-		h,
-		s,
-		"若全中   ·   付 %d 文   ·   占 %d 格舱" % [cost, size],
-		tip,
-		"封标揭价",
-		Fair.claim("竞拍", d.values),
-		err == ""
-	)
+	if err != "" and (cost > 0 or orders.is_empty()):
+		tip = err
+	var line := "若全中   ·   付 %d / %d 文   ·   占用空舱 %d / %d 格" % [cost, s.coins, size, room]
+	if room < 3 or size > room:
+		h._button("bid_market", Rect2(873, 832, 248, 60), "去集市腾舱  E", true, "chosen", 19)
+	_footer(h, s, line, tip, "封标揭价", Fair.claim("竞拍", d.values), err == "")
 
 
 static func _workshop(h, s: Dictionary, d: Dictionary, closed: bool) -> void:

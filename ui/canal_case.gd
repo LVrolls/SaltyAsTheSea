@@ -17,6 +17,7 @@ const Seals = preload("res://ui/river_seals.gd")
 const GuestBook = preload("res://ui/river_guest.gd")
 const Freight = preload("res://game/freight.gd")
 const Market = preload("res://game/canal_market.gd")
+const Quotes = preload("res://game/river_quotes.gd")
 const Fair = preload("res://game/canal_fair.gd")
 const Shop = preload("res://ui/river_shop.gd")
 const FairFace = preload("res://ui/canal_fair.gd")
@@ -49,10 +50,11 @@ static func _header(h, r) -> void:
 		415,
 		91,
 		(
-			"现钱%d  货抵%d  信抵%d  印抵%d"
+			"现钱%d  货抵%d  信义%d抵%d  印抵%d"
 			% [
 				s.coins,
 				r.rules.used(s) * 2,
+				s.reputation,
 				maxi(0, s.reputation) * 2,
 				n.seals.size() * Routes.VALUE
 			]
@@ -367,6 +369,62 @@ static func _quotes(r, at: int) -> String:
 	return "    /    ".join(parts) if parts else "特产售罄，集市照常收货。"
 
 
+# Keep the outgoing order tickets on the table. This slip is a lead
+# for the next buyer, never a bid or a binding sale.
+static func _auction_slip(h, r, finished: bool) -> bool:
+	var s: Dictionary = r.state
+	if not r.bid_quotes or r.guest.get("ready", false) or s.river.clock >= Freight.BELLS:
+		return false
+	var closed := Fair.done(s)
+	var best := -1
+	var margin := 0
+	for i in r.bid_quotes.size():
+		var q: Dictionary = r.bid_quotes[i]
+		if closed and not q.aboard:
+			continue
+		if not closed and (q.count + r.rules.used(s) > Market.capacity(s) or q.sure > s.coins):
+			continue
+		var worth: int = q.total - q.late - (0 if closed else q.sure)
+		if worth > margin:
+			best = i
+			margin = worth
+	if best < 0:
+		return false
+	var pick: Dictionary = r.bid_quotes[best]
+	var lead := (
+		"信义 %d · 同价你先拿" % s.reputation
+		if Fair.priority(s)
+		else "竞拍 · 信义满 %d 同价优先" % (Fair.threshold(s.river.leaf))
+	)
+	if closed:
+		lead = "已装船 · %s × %d" % [pick.good, pick.count]
+	var where := "本埠" if not pick.cost else "%s · %d 刻" % [pick.place, pick.cost]
+	var detail := "%s收%s%d件，共 %d 文" % [where, pick.good, pick.count, pick.total]
+	if not closed:
+		detail = (
+			"%s%d件稳拍 %d 文 · %s收 %d 文" % [pick.good, pick.count, pick.sure, pick.place, pick.total]
+		)
+	h._type(1036, 800, lead, 23, h.WHITE, 495, 0, true)
+	h._type(1036, 847, detail, 20, h.GOLD, 495)
+	var label := "看四批货   T"
+	if closed:
+		label = "本埠卖价" if not pick.cost else "看%s航线" % pick.place
+	var side: bool = finished or not r.letter.actions.is_empty()
+	h._button(
+		"bid_route%d" % best if closed else "view_bids",
+		Rect2(1033, 882, 240 if side else 496, 66),
+		label,
+		true,
+		"chosen",
+		20
+	)
+	if finished:
+		h._button("gate", Rect2(1284, 882, 245, 66), "看出闸水路  G", true, "quiet", 19)
+	elif side:
+		h._button("read_note", Rect2(1284, 882, 245, 66), "回信  L", true, "quiet", 20)
+	return true
+
+
 static func _quay_offer(h, r, finished: bool) -> bool:
 	# The same cargo may be sold now or kept for its recipient. Quote
 	# only the quantity the buyer will take at the current price.
@@ -391,6 +449,19 @@ static func _quay_offer(h, r, finished: bool) -> bool:
 			subtitle = "散卖 %d 包得 %d 文  ·  葛嫂出 %d 文换一包" % [n, n * q.sell, r.Letters.GE_PRICE]
 		h._type(1036, 846, subtitle, 19, h.GOLD, 490)
 		var letter: bool = not r.letter.actions.is_empty() and not finished
+		var sale := Quotes.sale(r)
+		if sale and not (r.salt_offer() and sale.good == "盐"):
+			var label := "卖%s%d件  +%d 文" % [sale.good, sale.count, sale.total]
+			h._button(
+				"quay_sale%d" % sale.index, Rect2(1033, 882, 240, 66), label, true, "chosen", 20
+			)
+			if finished:
+				h._button("gate", Rect2(1284, 882, 245, 66), "看出闸水路  G", true, "quiet", 19)
+			elif letter:
+				h._button("read_note", Rect2(1284, 882, 245, 66), "回信  L", true, "quiet", 20)
+			else:
+				h._button("market_here", Rect2(1284, 882, 245, 66), "集市  E", true, "quiet", 20)
+			return true
 		h._button(
 			"market_here",
 			Rect2(1033, 882, 240 if letter or finished else 496, 66),
@@ -419,7 +490,7 @@ static func _sailing(h, r) -> void:
 		var finished: bool = r.bills.all(
 			func(o): return o.done or s.river.clock + r.distance(here, o.to) > o.time
 		)
-		if _quay_offer(h, r, finished):
+		if _quay_offer(h, r, finished) or _auction_slip(h, r, finished):
 			return
 		var caption := "点河图上的码头，自选去处"
 		if r.guest and r.guest.action:
@@ -525,9 +596,9 @@ static func _sailing(h, r) -> void:
 		tip = "到埠即交单，按右键撤回航线。"
 		if r.express == 0 and r.salt_offer() and here == 0:
 			if s.cargo["盐"] > 2:
-				tip = "多的一包盐，银鱼汊的葛嫂出 7 文。"
+				tip = "银鱼汊  ·  " + r.salt_buyers()
 			elif Market.market(s)[3].can_buy:
-				tip = "直送得 %d 文和 %d 信义。去银鱼汊可先做笔买卖。" % [r.bills[0].pay, r.bills[0].rep]
+				tip = "交单得 %d 信义，鱼鲞街竞拍同价优先。" % r.bills[0].rep
 			else:
 				tip = "盐刚好够交单。匀给葛嫂就缺一包。"
 	elif r.stocking >= 0:
@@ -611,10 +682,30 @@ static func _landing(h, r) -> void:
 	elif r.state.river.clock >= 12:
 		msg = "天黑了。这里还能交易，按 G 选渡口。"
 	var extra: Dictionary = r.spare_salt()
-	if extra:
-		var margin: int = r.Letters.GE_PRICE - extra.buy
+	var spare := Quotes.spare(r)
+	if spare:
+		var line := (
+			"多带一件%s，%s收 %d 文，赚 %d 文。"
+			% [spare.good, r.place(r.dest), spare.sell, spare.sell - spare.buy]
+		)
+		_label(
+			h,
+			Rect2(318, 132, 675, 52),
+			line if h.hover in ["", "sail", "ship_extra%d" % spare.index] and p < 0 else msg,
+			20,
+			h.WHITE
+		)
+		h._button(
+			"ship_extra%d" % spare.index,
+			Rect2(1001, 132, 281, 52),
+			"加一件%s  −%d 文" % [spare.good, spare.buy],
+			true,
+			"chosen",
+			19
+		)
+	elif extra:
 		var arrival: int = r.state.river.clock + r.distance(0, 1) + r.distance(1, r.bills[0].to)
-		var offer := "替葛嫂多捎一包盐，净赚 %d 文。第 %d 刻交原单，限第 %d 刻。" % [margin, arrival, r.bills[0].time]
+		var offer := "%s  ·  第%d刻交单，限第%d刻" % [r.salt_buyers(), arrival, r.bills[0].time]
 		if (
 			h.hover in ["detour", "gate", "seals", "manifest", "network", "patron", "fair"]
 			or h.hover.begins_with("scroll")
@@ -830,6 +921,7 @@ static func _yard(h, r) -> void:
 			if h.g.story.inland() and r.rules.projected_bonus(s)
 			else ("买下归燕号" if h.g.story.inland() else "付清船款，结束重游")
 		)
+		label += "  回车"
 	h._type(274, 661, "归燕号  ·  船契三百文", 32, INK, 543, 0, true)
 	h._type(276, 710, "四印赠一银，余钱每七十文折一银，合计最多三银。", 21, RED, 620)
 	Seals.strip(h, r, Vector2(949, 612))

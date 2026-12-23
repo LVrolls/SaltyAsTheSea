@@ -424,6 +424,8 @@ static func _guide(h, r, orders: Array, planned := "") -> String:
 				list.append("%s %d 件" % [good, o.need[good]])
 			var credit := "，信义 +%d" % o.rep if o.rep else ""
 			return "交出%s。整单收 %d 文%s。" % ["、".join(list), o.pay, credit]
+		if h.hover == "local%d" % i and r.local_lots[i]:
+			return "本埠装齐，回河图看去%s的航线。按空格才开船。" % r.place(o.to)
 		if h.hover in ["goto%d" % o.to, "bill%d" % i]:
 			return _route_hint(r, i, h.hover.begins_with("goto"))
 	var action: String = r.holding if r.holding else h.hover
@@ -496,7 +498,10 @@ static func draw(h, r) -> void:
 	h._box(shift, Color("112f30"), h.EDGE, 5, 1)
 	h._center(shift, "Shift", 20, GOLD, true)
 	h._type(966, 227, "+ 点击价签，按现价批量买卖", 19, PAPER, 268)
-	h._button("back", Rect2(1250, 196, 210, 49), "回河图  E", true, "paper", 21)
+	if r.bid_quotes and r.fair_draft.has("sale") and not r.Fair.done(s):
+		h._button("fair", Rect2(1250, 196, 210, 49), "回竞拍桌  T", true, "chosen", 20)
+	else:
+		h._button("back", Rect2(1250, 196, 210, 49), "回河图  E", true, "paper", 21)
 	var n := 0
 	for i in quotes.size():
 		_tag(h, r, i, quotes[i], remote[i] if remote else {})
@@ -514,9 +519,21 @@ static func draw(h, r) -> void:
 		true
 	)
 	var tip := "指向货单比价  ·  外埠先看航线，到埠再买"
-	if r.spare_salt():
-		var ge: int = r.Letters.GE_PRICE
-		tip = "银鱼汊葛嫂单收一包盐 %d 文，净赚 %d 文。上面是货栈价。" % [ge, ge - r.spare_salt().buy]
+	if (
+		s.step == 1
+		and s.river.net.lap == 0
+		and s.cargo["盐"] > 0
+		and not r.bills[0].done
+		and not r.bills[0].late
+		and s.river.clock + r.distance(1, r.bills[0].to) <= r.bills[0].time
+	):
+		tip = (
+			"留两包交单得 %d 文和 1 信义 · 鱼鲞街竞拍同价优先" % r.bills[0].pay
+			if s.cargo["盐"] >= 2
+			else "还差一包盐才能交单。散卖不扣信义。"
+		)
+	elif s.step == 0 and r.salt_offer():
+		tip = "银鱼汊收盐  ·  " + r.salt_buyers()
 	elif orders.all(func(o): return o.done or o.late):
 		tip = "本段货单已结束，仍可买卖散货。"
 	h._type(730, 599, tip, 19, PAPER, 724, 2)

@@ -86,6 +86,11 @@ func _sail(s: Dictionary, target: int) -> void:
 
 
 func _fares(start: Dictionary, end: int) -> void:
+	var preview := start.duplicate(true)
+	preview.reputation = 1
+	_check(Face._auction_terms(preview, 1).contains("差1信义"), "next auction shows the shortfall")
+	preview.reputation += 1
+	_check(Face._auction_terms(preview, 1) == "同价优先", "next auction can use the second delivery")
 	var rows := Routes.options(rules, start)
 	for id in 2:
 		var s := start.duplicate(true)

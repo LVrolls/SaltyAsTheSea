@@ -1,6 +1,7 @@
 extends RefCounted
 ## An unfolded register of the eight reaches. A nameplate, its miniature and the
 ## quote below it are one hit target. Picking one never sends the boat away.
+const Fair = preload("res://game/canal_fair.gd")
 const Guests = preload("res://game/passengers.gd")
 const TEAL := Color("124850")
 const INK := Color("222f2d")
@@ -471,6 +472,11 @@ static func _passage(s: Dictionary, pick: int, row: Dictionary) -> String:
 	return "错过%s只收%d文" % [quay, ticket.direct]
 
 
+static func _auction_terms(s: Dictionary, pick: int) -> String:
+	var gap: int = Fair.threshold(pick) - s.reputation
+	return "同价优先" if gap <= 0 else "同价优先差%d信义" % gap
+
+
 static func _ticket(h, r, here: int, end: int, pick: int) -> void:
 	var row: Dictionary = r.network[pick if pick >= 0 else here]
 	var guest: Dictionary = r.state.river.net.guest
@@ -508,7 +514,10 @@ static func _ticket(h, r, here: int, end: int, pick: int) -> void:
 		_entry(h, 785, 868, "下段首单", row.bid, 234)
 		h._line(403, 889, 686)
 		_entry(h, 402, 927, "沿途", row.tale, 296)
-		_entry(h, 785, 927, "船客", _passage(r.state, pick, row), 234)
+		if guest or row.guest:
+			_entry(h, 785, 927, "船客", _passage(r.state, pick, row), 234)
+		else:
+			_entry(h, 785, 927, "竞拍", _auction_terms(r.state, pick), 234)
 	else:
 		h._type(408, 879, "本趟最后一站，办完手里的货再过闸。", 25, INK, 656, 0, true)
 		h._type(408, 933, "先回码头，出闸后未交的货单作废。", 21, RED, 650)

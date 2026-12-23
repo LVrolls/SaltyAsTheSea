@@ -1,5 +1,6 @@
 extends SceneTree
 ## godot --headless --path . --script res://tests/canal_fair_test.gd
+const Quotes = preload("res://game/river_quotes.gd")
 const Fair = preload("res://game/canal_fair.gd")
 const Market = preload("res://game/canal_market.gd")
 const Face = preload("res://ui/canal_fair.gd")
@@ -335,7 +336,7 @@ func _boards() -> void:
 	root.add_child(h)
 	for step in [0, 10, 20, 30, 40]:
 		var s := _open(step)
-		var r := {"state": s, "fair_draft": {}}
+		var r := {"state": s, "fair_draft": {}, "bid_quotes": Quotes.auction(s)}
 		h.run = r
 		h.hover = ""
 		var name := Fair.title(s)
@@ -397,6 +398,14 @@ func _boards() -> void:
 		var settle := "fair_bank" if name == "闯滩" else Fair.claim(name, d.values)
 		_check(h.hits.has(settle), "active settlement " + settle)
 		_apply(s, settle)
+		r.bid_quotes = Quotes.auction(s)
 		await _view(h, "finish" + str(step))
-		_check(Fair.done(s) and h.hits.keys() == ["back"], "closed board " + name)
+		var expected := ["back"]
+		for i in r.bid_quotes.size():
+			if r.bid_quotes[i].aboard:
+				expected.append("bid_route%d" % i)
+		_check(
+			Fair.done(s) and h.hits.size() == expected.size() and h.hits.has_all(expected),
+			"closed board " + name
+		)
 	h.free()

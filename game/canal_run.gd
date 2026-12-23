@@ -2,6 +2,7 @@ extends RefCounted
 ## The dispatch book, cargo and bargains are persistent. The paper and
 ## the little ship moving between wharves are a disposable view of that book.
 const Sheet = preload("res://game/waterways.gd")
+const Quotes = preload("res://game/river_quotes.gd")
 const Face = preload("res://ui/canal_case.gd")
 const Freight = preload("res://game/freight.gd")
 const Market = preload("res://game/canal_market.gd")
@@ -35,6 +36,7 @@ var grabbed := -1
 var pointer := Vector2.ZERO
 var dest := -1
 var fair_draft := {}
+var bid_quotes: Array[Dictionary] = []
 var bills: Array[Dictionary] = []
 var charter := {}
 var badges: Array[Dictionary] = []
@@ -136,6 +138,7 @@ func _arrive(persist := true) -> void:
 func _sync_desk() -> void:
 	stop = rules.current(state)
 	bills = Market.orders(state)
+	bid_quotes = Quotes.auction(state)
 	supplies.clear()
 	local_lots.clear()
 	for order in bills:
@@ -253,6 +256,10 @@ func _sail() -> void:
 		if paid != "":
 			result = paid
 	notice = result
+	if _g.fast_passages and route.cost == 1:
+		sailed = 1.
+		_dock(true)
+		return
 	flying = true
 	sailed = 0.
 	duration = clampf(.55 + route.cost * .32, .85, 2.4) * (.54 if _g.fast_passages else 1.)
@@ -273,8 +280,12 @@ func tick(dt: float) -> void:
 		)
 	)
 	if sailed >= 1.:
-		_g.sound.play("dock" if dest == 10 else "arrive")
-		_arrive(false)
+		_dock(false)
+
+
+func _dock(persist: bool) -> void:
+	_g.sound.play("dock" if dest == 10 else "arrive")
+	_arrive(persist)
 
 
 # Quote once, from live remaining stock. Both paper copies must name the
@@ -326,6 +337,12 @@ func salt_offer() -> bool:
 		and 1 in letter.targets
 		and not (state.flags.has("upper_fish") or state.flags.has("upper_scale"))
 	)
+
+
+func salt_buyers() -> String:
+	var buyer: Dictionary = Market.market(state, 1)[3]
+	var limit := "限%d包" % buyer.demand if buyer.high else ""
+	return "葛嫂1包%d文，货栈每包%d文%s" % [Letters.GE_PRICE, buyer.sell, limit]
 
 
 func spare_salt() -> Dictionary:
@@ -560,6 +577,29 @@ func _back() -> void:
 		close()
 
 
+func _bid_route(i: int) -> void:
+	if i >= bid_quotes.size() or not bid_quotes[i].aboard:
+		return
+	var q: Dictionary = bid_quotes[i]
+	if q.cost == 0:
+		_panel("market")
+	else:
+		_select(q.at)
+		notice = "%s收%s%d件，共%d文。靠岸再卖。" % [q.place, q.good, q.count, q.total]
+
+
+func _sell_spares(id: String) -> void:
+	var q := Quotes.sale(self)
+	if not q or id != "quay_sale%d" % q.index:
+		return
+	for _i in q.count:
+		rules.dispatch(state, "sell%d" % q.index)
+	notice = "卖出%s%d件，收了%d文。" % [q.good, q.count, q.total]
+	_sync_desk()
+	_refresh(true)
+	_g.sound.play("coin")
+
+
 func _fair() -> void:
 	if Fair.title(state).is_empty():
 		return
@@ -761,6 +801,21 @@ func action(id: String) -> void:
 		var turn := detour()
 		if turn:
 			_select(turn.quay)
+	elif (
+		id in ["bid_route0", "bid_route1", "bid_route2", "bid_route3"]
+		and page in ["fair", "landing"]
+	):
+		_bid_route(int(id[-1]))
+	elif id == "bid_market" and page == "fair" and bid_quotes:
+		_panel("market")
+	elif id == "view_bids" and page == "landing" and bid_quotes:
+		_fair()
+	elif id.begins_with("quay_sale") and page == "landing" and dest == -1:
+		_sell_spares(id)
+	elif id.begins_with("ship_extra") and page == "landing":
+		var offer := Quotes.spare(self)
+		if offer and id == "ship_extra%d" % offer.index:
+			_commit("buy%d" % offer.index)
 	elif id == "spare_salt" and page == "landing":
 		if spare_salt() and _commit("buy3"):
 			_select(1)
@@ -847,8 +902,13 @@ func _key(code: Key) -> void:
 		KEY_ENTER, KEY_SPACE:
 			if page == "network":
 				action("set_region")
-			else:
-				action("canal_skip" if flying else ("pay" if state.step == 80 else "sail"))
+			elif flying:
+				action("canal_skip")
+			elif state.step < 80:
+				action("sail")
+			# A second Space meant to skip a fast docking must not buy the ship.
+			elif code == KEY_ENTER or not _g.fast_passages:
+				action("pay")
 		KEY_1, KEY_2, KEY_3:
 			action("pick%d" % (code - KEY_1))
 

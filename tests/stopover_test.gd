@@ -58,9 +58,40 @@ func _exchange() -> void:
 	check(s.coins == 26 and s.cargo["米"] == 2 and s.cargo["布"] == 1, "pay local prices once")
 	r.action("local1")
 	check(s.coins == 26 and r.express == 1 and not r.flying, "stale quote cannot rebuy")
+	check(r.page == "landing" and r.dest == 5, "local purchase previews delivery")
+	await _click("ship_extra0")
+	check(s.coins == 23 and s.cargo["米"] == 3 and r.express == 1, "add rice without E")
 	_sail(5)
-	check(s.coins == 55 and s.river.orders == 1 and s.river.clock == 3, "spot sale and delivery")
+	check(s.coins == 52 and s.river.orders == 1 and s.river.clock == 3, "spot sale and delivery")
+	await _click("quay_sale0")
+	check(s.coins == 59 and s.cargo["米"] == 0 and r.Canal.valid(s), "sell the spare locally")
 	await reload()
+
+
+func _clear_hold() -> void:
+	await _start()
+	var r = g.river_run
+	var s: Dictionary = r.state
+	_sail(1)
+	key(KEY_E)
+	await _click("sell3")
+	for i in 3:
+		await _click("buy0")
+	key(KEY_E)
+	r.action("goto2")
+	_sail(2)
+	key(KEY_1)
+	key(KEY_T)
+	await _click("fair_ui_price_1_4")
+	await _click("bid_market")
+	check(r.page == "market" and s.cargo["米"] == 3, "open market without leaving the draft")
+	await _click("sell0")
+	await _click("fair")
+	check(r.page == "fair" and r.fair_draft.values == [0, 4, 0, 0], "tea bid survived sale")
+	await _click("fair_ui_price_0_3")
+	await _click("fair_bid_3_4_0_0")
+	check(s.coins == 19 and s.cargo["布"] == 1 and s.cargo["茶"] == 2, "full hold")
+	check(s.cargo["米"] == 2 and r.Canal.valid(s), "both rice packages saved for the ticket")
 
 
 func run():
@@ -71,6 +102,12 @@ func run():
 	if not fails:
 		path += ".market"
 		await _exchange()
+		g.queue_free()
+		await process_frame
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	if not fails:
+		path += ".auction"
+		await _clear_hold()
 		g.queue_free()
 		await process_frame
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

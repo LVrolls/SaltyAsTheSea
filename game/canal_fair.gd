@@ -212,10 +212,14 @@ static func lots(s: Dictionary) -> Array:
 	return result
 
 
+static func threshold(leaf: int) -> int:
+	return leaf + 1
+
+
 static func priority(s: Dictionary) -> bool:
 	# Later deliveries can raise reputation. A completed auction must still
 	# show the tie-break in force when the seals were broken.
-	return progress(s).get("priority", s.reputation >= s.river.leaf + 1)
+	return progress(s).get("priority", s.reputation >= threshold(s.river.leaf))
 
 
 static func chance(s: Dictionary, lot: Dictionary, price: int) -> int:
