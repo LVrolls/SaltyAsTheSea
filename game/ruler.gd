@@ -90,7 +90,9 @@ func close() -> void:
 	slips.ticket = {}
 	_sheet = null
 	_g.modal = ""
-	_g.set_view(_focus)
+	# Return the paper and its picking plane together. The very next
+	# pointer event may place the ship at a bearing taken before opening.
+	_g.set_view(_focus, false)
 	_tracing.queue_redraw()
 
 
@@ -508,6 +510,13 @@ func _trace(circle: bool) -> void:
 		_g._undo.append({"kind": "ink"})
 		_g._checkpoint()
 	reply = "圆心在 A，半径 %.2f 海里。" % miles() if circle else "两点之间已落墨。"
+	if not practice and not circle:
+		if not _sheet.route.is_empty():
+			reply = "青线已落墨，原航线保留。收尺后点图改线。"
+		elif _g.story.pending:
+			reply = "青线已落墨。收尺后点图摆船。"
+		else:
+			reply = "青线已落墨。收尺后点图定向。"
 	if practice and lesson == 2:
 		var buoy := Vector2.INF
 		if circle and absf(miles() - 2.5) <= .18:

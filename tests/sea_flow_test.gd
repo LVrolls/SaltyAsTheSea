@@ -66,6 +66,50 @@ func _finish_leg() -> void:
 	_check(not g.travelling and g.story.pending, "skip ends only the current animation")
 
 
+func _first_chart() -> void:
+	var course: Array = g.chart.route.duplicate()
+	var start: Vector2 = g.chart.marker
+	_click(_at(2))
+	await _redraw()
+	_check(
+		(
+			g.hud.shows("向东 2.0 海里")
+			and is_equal_approx(g.remaining(), 2.)
+			and g.chart.marker == start
+			and g.v.ap == 2
+			and g.nav.distance == 0.
+		),
+		"click the paper to revise the plan without moving or spending"
+	)
+	_undo()
+	_key(KEY_R)
+	g.desk.set_focus(true, false)
+	await _redraw()
+	_check(
+		g.hud.shows("红圈是本段目标") and not g.hud.shows("红叉"),
+		"no previous target on the first ruler page"
+	)
+	_drag(0, 2.5)
+	await _redraw()
+	_button("rule_ink")
+	await _redraw()
+	_check(
+		(
+			g.hud.shows("青线已落墨")
+			and g.hud.shows("原航线保留")
+			and g.chart.strokes.size() == 1
+			and g.chart.route == course
+			and g.nav.route == course
+		),
+		"drawing over a planned leg keeps ink and course separate"
+	)
+	_button("rule_undo")
+	_key(KEY_ESCAPE)
+	g.desk.set_focus(false, false)
+	await _redraw()
+	_check(g.chart.strokes.is_empty() and g.chart.route == course, "undo just the ruler stroke")
+
+
 func _launch(reverse: bool) -> void:
 	g = Table.instantiate()
 	g.hud.free()
@@ -74,14 +118,43 @@ func _launch(reverse: bool) -> void:
 	g.story.river = 4
 	g.story.briefed = true
 	g.story.ship = 1
+	if reverse:
+		g.chart.route.append(Vector2(2.5, 0))
 	root.add_child(g)
 	await _redraw()
-	_click(_at(2.5))
+	if not reverse:
+		_check(
+			g.hud.shows("点虚线圈内选目标") and g.hud.shows("灯塔港") and not g.hud.hits.has("begin"),
+			"an unplanned first departure explains how to set a target"
+		)
+		_button("npc1")
+		await _redraw()
+		_check(g.modal == "talk" and g.hud.shows("拾贝滩"), "first pilot explains the near coast")
+		_button("agree")
+		await _redraw()
+		_click(_at(2.5))
+		await _redraw()
+	_check(
+		g.hud.shows("首段向东") and g.hud.shows("点圈内改线") and g.hud.hits.has("begin"),
+		"pre-drawn and new courses have the same editable plan"
+	)
 	_key(KEY_SPACE)
 	g.nav._rng.seed = 1
 	g.v._rng.seed = 1
 	await _redraw()
 	_check(g.v.turn == 1 and g.hand.visible, "first hand")
+	_check(
+		(
+			g.hud.shows("本段目标")
+			and g.hud.shows("点圈内改线")
+			and g.hud.shows("可按 3 捞起浮箱")
+			and g.hud.shows("花行动点出牌后，空格航行")
+			and not g.hud.shows("航后摆船")
+		),
+		"opening key, optional card and sailing control are distinct"
+	)
+	if reverse:
+		await _first_chart()
 	var before := _snapshot()
 	_button("helm_help")
 	_check(_snapshot() == before and not g.blocked_hint.is_empty(), "wheel explains a blocked move")
@@ -97,6 +170,11 @@ func _launch(reverse: bool) -> void:
 	_check(_snapshot() == before and g.hud.shows("补给已满"), "explain blocked card without spending")
 	# Seed 1 fails the scout roll. The same two messages must survive either order.
 	_key(KEY_2 if reverse else KEY_1)
+	await _redraw()
+	_check(
+		g.v.ap == 1 and g.can_sail() and g.hud.shows("不耗行动点") and not g.hud.shows("可按 3"),
+		"a different paid card is enough, even with an action left"
+	)
 	_key(KEY_1 if reverse else KEY_2)
 	await _redraw()
 	var labels: Dictionary = g.hud.printed
@@ -116,7 +194,46 @@ func _launch(reverse: bool) -> void:
 	_check(g.action_result == "" and g.story.sight == "", "new hand clears old observations")
 
 
+func _recover_target() -> void:
+	for i in 5:
+		_key(KEY_EQUAL)
+	await _redraw()
+	var target: Vector2 = g.chart.last_target
+	_check(
+		not g.chart.contains(target) and g.hud.shows("按空格找回上段目标"),
+		"an off-page cross gets a recovery prompt"
+	)
+	var before := _snapshot()
+	_key(KEY_SPACE)
+	await _redraw()
+	_check(
+		g.chart.contains(target) and g.story.pending and not g.travelling and _snapshot() == before,
+		"recover the captain's target without moving or spending"
+	)
+	for i in 5:
+		_key(KEY_MINUS)
+	_key(KEY_HOME)
+	_key(KEY_TAB)
+	await _redraw()
+
+
 func _gestures() -> void:
+	_check(
+		(
+			g.hud.shows("上段目标")
+			and g.hud.shows("看水流和岸影")
+			and g.hud.shows("点估计船位")
+			and not g.hud.shows("点圈内改线")
+		),
+		"after sailing the key describes a previous target and a manual fix"
+	)
+	await _recover_target()
+	_key(KEY_R)
+	await _redraw()
+	_check(g.hud.shows("红叉是上次的目标"), "the ruler now has a real previous target")
+	_key(KEY_ESCAPE)
+	g.desk.set_focus(false, false)
+	await _redraw()
 	var before := _snapshot()
 	var start := _at(2.5)
 	var end := _at(5)
@@ -156,11 +273,14 @@ func _gestures() -> void:
 			"cancel fix via " + mode
 		)
 	_click(start)
+	await _redraw()
 	_check(
 		(
 			not g.story.pending
 			and g.chart.marker.distance_to(Vector2(2.5, 0)) < .01
 			and g.chart.route.is_empty()
+			and g.hud.shows("以船棋为起点")
+			and not g.hud.shows("上段目标")
 		),
 		"single click only places ship"
 	)
@@ -327,6 +447,7 @@ func _limits() -> void:
 			_drag(5, 4)
 	await _redraw()
 	_check(g.can_coast() and g.v.food == 2, "can pass with two rations")
+	_check(not g.hud.shows("本段目标"), "the first chart key retires after the opening turns")
 	_key(KEY_F)
 	await _finish_leg()
 	_drag(4, 5)

@@ -14,7 +14,7 @@ const Navigation = preload("res://game/navigation.gd")
 
 class Bench:
 	extends "res://ui/hud.gd"
-	var run := {}
+	var run
 
 	func _draw() -> void:
 		hits.clear()
@@ -336,7 +336,10 @@ func _boards() -> void:
 	root.add_child(h)
 	for step in [0, 10, 20, 30, 40]:
 		var s := _open(step)
-		var r := {"state": s, "fair_draft": {}, "bid_quotes": Quotes.auction(s)}
+		var r := preload("res://game/canal_run.gd").new()
+		r.state = s
+		r.bills = Market.orders(s)
+		r.bid_quotes = Quotes.auction(s)
 		h.run = r
 		h.hover = ""
 		var name := Fair.title(s)
@@ -398,6 +401,7 @@ func _boards() -> void:
 		var settle := "fair_bank" if name == "闯滩" else Fair.claim(name, d.values)
 		_check(h.hits.has(settle), "active settlement " + settle)
 		_apply(s, settle)
+		r.bills = Market.orders(s)
 		r.bid_quotes = Quotes.auction(s)
 		await _view(h, "finish" + str(step))
 		var expected := ["back"]

@@ -186,6 +186,12 @@ static func _clock(h, r) -> void:
 			h.draw_circle(p + Vector2(-2, -2), 2, h.WHITE, true, -1, true)
 
 
+static func _gate_label(r) -> String:
+	if r.state.river.leaf == Routes.endpoint(r.state):
+		return "看%s航线" % r.sheet.outlet_label
+	return "看出闸航线" if r.next_region >= 0 else "选下段商路"
+
+
 static func _tabs(h, r) -> void:
 	_clock(h, r)
 	var s: Dictionary = r.state
@@ -214,7 +220,7 @@ static func _tabs(h, r) -> void:
 			Color("695034"),
 			18
 		)
-	h._tab("goto10", Rect2(1400, 247, 183, 60), r.sheet.outlet_label + "  G", Color("195457"), 21)
+	h._tab("goto10", Rect2(1400, 247, 183, 60), _gate_label(r) + "  G", Color("195457"), 21)
 	h._tab("network", Rect2(1400, 322, 183, 60), "商路图  N", Color("903f25"), 21)
 	if r.can_board or r.guest:
 		var label: String = "捎客" if r.can_board else r.guest.name
@@ -234,6 +240,50 @@ static func _tabs(h, r) -> void:
 	h.g.rack.draw(h, Rect2(10, 550, 189, 179))
 
 
+# Pin a local invitation to the paid invoice. Looking at either route
+# never books freight, accepts a favour or casts off.
+static func _paid_slip(h, r, i: int, x: int) -> bool:
+	if not r.afternoon or r.dest >= 0:
+		return false
+	var id := "last_call" if i == 0 else "last_trade"
+	var item: Dictionary = r.afternoon.news if i == 0 else r.afternoon.sale
+	if not item:
+		return false
+	var at: int = item.at
+	var here: bool = at == r.state.step % 10
+	var ink := RED if i == 0 else Color("11544f")
+	var label := "顺路" if item.extra == 0 else "绕%d刻" % item.extra
+	var line := ""
+	var action := ""
+	var title := "买家"
+	if i == 0:
+		title = "回信" if item.kind == "read_note" else "副业"
+		line = item.label
+		if item.get("effect", ""):
+			line += "   " + item.effect
+		action = "回信   L" if item.kind == "read_note" else "逛摊   T"
+		if not here:
+			action = "看%s航线" % r.place(at)
+	else:
+		line = (
+			"%s%d  ·  买%d文，卖%d文" % [item.good, item.n, item.cost, item.total]
+			if item.cost
+			else "舱里%s%d  ·  收%d文" % [item.good, item.n, item.total]
+		)
+		action = "看买家  ·  %s" % r.place(at)
+		if r.afternoon.news.get("at", -1) == at:
+			label = "同趟可办"
+			if item.cost:
+				id = "last_join%d" % item.index
+				action = "装%s%d   −%d 文   ·   空格开船" % [item.good, item.n, item.cost]
+	h._type(x + 80, 799, title + "  ·  " + r.place(at), 24, INK, 242, 0, true)
+	h._type(x + 323, 799, "本埠" if here else label, 20, ink, 110, 2, true)
+	h._line(x + 21, 817, 411)
+	h._type(x + 24, 861, line, 22, INK, 409, 0, true)
+	h._button(id, Rect2(x + 24, 882, 410, 67), action, true, "paper" if i == 0 else "chosen", 21)
+	return true
+
+
 static func _manifest(h, r, i: int, x: int) -> void:
 	var o: Dictionary = r.bills[i]
 	var s: Dictionary = r.state
@@ -245,6 +295,8 @@ static func _manifest(h, r, i: int, x: int) -> void:
 	var tint := Color("6e6253") if closed else (RED if i == 0 else Color("11544f"))
 	h._box(Rect2(x + 19, 768, 46, 43), tint, h.EDGE, 3)
 	h._center(Rect2(x + 19, 767, 46, 43), str(i + 1), 23, h.WHITE, true)
+	if o.done and _paid_slip(h, r, i, x):
+		return
 	var swapped: bool = i == 1 and s.river.chartered
 	var choice: bool = i == 1 and not o.done and not r.charter.is_empty()
 	var title: String = (
@@ -252,13 +304,13 @@ static func _manifest(h, r, i: int, x: int) -> void:
 	)
 	var pay: int = r.charter.pay if swapped else o.pay
 	h._type(x + 80, 799, title, 24, INK, 254, 0, true)
-	h._type(x + 319, 799, "%d 文" % pay, 23, tint, 114, 2, true)
+	h._type(x + 319, 799, "已收%d文" % pay if o.done else "%d 文" % pay, 23, tint, 114, 2, true)
 	h._line(x + 21, 812 if choice else 822, 411)
 	var y := 841 if choice else 861
 	var button := Rect2(x + 27, 853, 403, 47) if choice else Rect2(x + 27, 879, 403, 67)
 	if choice:
 		var label: String = (
-			("可领  ·  " if r.charter.ready else "或  ")
+			("可领  ·  " if r.charter.ready else "看包船  ·  ")
 			+ r.charter.name
 			+ "   %d 文    B" % r.charter.pay
 		)
@@ -278,11 +330,14 @@ static func _manifest(h, r, i: int, x: int) -> void:
 		return
 	var goods := PackedStringArray()
 	for good in o.need:
+		var held: int = s.cargo[good]
+		if r.express >= 0 and r.express != i:
+			held = maxi(0, held - r.bills[r.express].need.get(good, 0))
 		goods.append(
 			(
 				"%s × %d" % [good, o.need[good]]
 				if o.done
-				else "%s %d/%d" % [good, mini(s.cargo[good], o.need[good]), o.need[good]]
+				else "%s %d/%d" % [good, mini(held, o.need[good]), o.need[good]]
 			)
 		)
 	h._type(x + 27, y, "    ".join(goods), 21, INK, 288, 0, true)
@@ -312,7 +367,7 @@ static func _manifest(h, r, i: int, x: int) -> void:
 		accent = true
 	elif lot and lot.at == here:
 		accent = s.coins >= lot.cost
-		label = "装%s   ·   花 %d 文" % [lot.label, lot.cost]
+		label = "本埠装%s   ·   花 %d 文" % [lot.label, lot.cost]
 		if not accent:
 			label = "差 %d 文  ·  去集市" % (lot.cost - s.coins)
 	elif lot:
@@ -419,7 +474,7 @@ static func _auction_slip(h, r, finished: bool) -> bool:
 		20
 	)
 	if finished:
-		h._button("gate", Rect2(1284, 882, 245, 66), "看出闸水路  G", true, "quiet", 19)
+		h._button("gate", Rect2(1284, 882, 245, 66), _gate_label(r) + "  G", true, "quiet", 19)
 	elif side:
 		h._button("read_note", Rect2(1284, 882, 245, 66), "回信  L", true, "quiet", 20)
 	return true
@@ -447,6 +502,9 @@ static func _quay_offer(h, r, finished: bool) -> bool:
 		var subtitle := "按高价收 %d 件，共 %d 文" % [n, n * q.sell]
 		if r.salt_offer() and q.good == "盐":
 			subtitle = "散卖 %d 包得 %d 文  ·  葛嫂出 %d 文换一包" % [n, n * q.sell, r.Letters.GE_PRICE]
+		if not r.salt_offer() and Quotes.unpromised(r, q.good) < q.count:
+			var reserved: int = q.count - Quotes.unpromised(r, q.good)
+			subtitle = "已留 %d 件交单  ·  想拆单可去集市" % reserved
 		h._type(1036, 846, subtitle, 19, h.GOLD, 490)
 		var letter: bool = not r.letter.actions.is_empty() and not finished
 		var sale := Quotes.sale(r)
@@ -456,7 +514,9 @@ static func _quay_offer(h, r, finished: bool) -> bool:
 				"quay_sale%d" % sale.index, Rect2(1033, 882, 240, 66), label, true, "chosen", 20
 			)
 			if finished:
-				h._button("gate", Rect2(1284, 882, 245, 66), "看出闸水路  G", true, "quiet", 19)
+				h._button(
+					"gate", Rect2(1284, 882, 245, 66), _gate_label(r) + "  G", true, "quiet", 19
+				)
 			elif letter:
 				h._button("read_note", Rect2(1284, 882, 245, 66), "回信  L", true, "quiet", 20)
 			else:
@@ -471,7 +531,7 @@ static func _quay_offer(h, r, finished: bool) -> bool:
 			20
 		)
 		if finished:
-			h._button("gate", Rect2(1284, 882, 245, 66), "看出闸水路  G", true, "quiet", 19)
+			h._button("gate", Rect2(1284, 882, 245, 66), _gate_label(r) + "  G", true, "quiet", 19)
 		elif letter:
 			var reply := "找葛嫂  L" if r.salt_offer() else "回信  L"
 			h._button("read_note", Rect2(1284, 882, 245, 66), reply, true, "quiet", 20)
@@ -503,7 +563,9 @@ static func _sailing(h, r) -> void:
 				]
 			)
 		elif r.state.river.clock >= 12:
-			caption = "天已黑，按 G 看过闸水路"
+			caption = "天已黑，按 G " + _gate_label(r)
+		elif r.afternoon:
+			caption = "扣掉出闸水程，还余 %d 刻" % r.afternoon.free
 		elif finished:
 			caption = "本段货单已结束，还能做散货"
 		else:
@@ -533,10 +595,9 @@ static func _sailing(h, r) -> void:
 				21
 			)
 		elif finished or s.river.clock >= Freight.BELLS:
-			var gate := "看过闸水路" if r.next_region >= 0 else "挑下一段商路"
-			if s.river.leaf == Routes.endpoint(s):
-				gate = "看%s航线" % r.sheet.outlet_label
-			h._button("gate", Rect2(1033, 882, 496, 66), gate + "    G", true, "action", 21)
+			h._button(
+				"gate", Rect2(1033, 882, 496, 66), _gate_label(r) + "    G", true, "action", 21
+			)
 		elif not s.river.extra and r.letter.targets:
 			var line: String = "捎信  ·  " + r.letter.title
 			if r.letter.actions:
@@ -545,7 +606,7 @@ static func _sailing(h, r) -> void:
 				line = "葛嫂收一包盐，出 7 文  ·  看信"
 			h._button("read_note", Rect2(1033, 882, 496, 66), line, true, "quiet", 20)
 		else:
-			var tip := "按 N 挑商路，G 看过闸水路。"
+			var tip := "按 N 看商路图，G " + _gate_label(r)
 			if Fair.title(s) and not Fair.done(s):
 				tip = "副业  ·  " + Fair.hint(s) + "   T"
 			h._type(1036, 914, tip, 20, h.GOLD, 490)
@@ -590,7 +651,7 @@ static func _sailing(h, r) -> void:
 			)
 		go = "过闸    空格"
 	elif not plan.allowed:
-		tip = "来不及了。可就地做生意，或按 G 出闸。"
+		tip = "来不及了。可就地做生意，或按 G " + _gate_label(r)
 	elif r.express >= 0 and plan.arrival <= r.bills[r.express].time:
 		go = "送货  +%d 文    空格" % r.bills[r.express].pay
 		tip = "到埠即交单，按右键撤回航线。"
@@ -683,7 +744,50 @@ static func _landing(h, r) -> void:
 		msg = "天黑了。这里还能交易，按 G 选渡口。"
 	var extra: Dictionary = r.spare_salt()
 	var spare := Quotes.spare(r)
-	if spare:
+	if r.dest >= 0 and r.afternoon and r.afternoon.sale and r.afternoon.sale.at == r.dest:
+		var lot: Dictionary = r.afternoon.sale
+		if lot.cost:
+			var offer := (
+				"%s收%s%d，给%d文  ·  赚%d文"
+				% [r.place(r.dest), lot.good, lot.n, lot.total, lot.total - lot.cost]
+			)
+			_label(h, Rect2(318, 132, 675, 52), offer, 20, h.WHITE)
+			h._button(
+				"last_buy%d" % lot.index,
+				Rect2(1001, 132, 281, 52),
+				"装%s%d  −%d 文" % [lot.good, lot.n, lot.cost],
+				true,
+				"chosen",
+				20
+			)
+		else:
+			var offer := "船上有%s%d  ·  %s收%d文，靠岸再卖" % [lot.good, lot.n, r.place(r.dest), lot.total]
+			_label(h, Rect2(318, 132, 964, 52), offer, 20, h.WHITE)
+	elif r.together:
+		var pack: Dictionary = r.together
+		var diff := (
+			"同价"
+			if pack.saving == 0
+			else ("省%d文" % pack.saving if pack.saving > 0 else "多花%d文" % -pack.saving)
+		)
+		var time := "省%d刻，" % pack.time if pack.time else "同刻到，"
+		var line := "给%s备货，可跳过%s  ·  %s%s" % [pack.title, r.place(pack.skip), time, diff]
+		_label(
+			h,
+			Rect2(318, 132, 675, 52),
+			line if h.hover in ["", "sail", pack.id] and p < 0 else msg,
+			20,
+			h.WHITE
+		)
+		h._button(
+			pack.id,
+			Rect2(1001, 132, 281, 52),
+			"捎上%s   −%d 文" % [pack.label, pack.cost],
+			true,
+			"chosen",
+			20
+		)
+	elif spare:
 		var line := (
 			"多带一件%s，%s收 %d 文，赚 %d 文。"
 			% [spare.good, r.place(r.dest), spare.sell, spare.sell - spare.buy]

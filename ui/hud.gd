@@ -320,8 +320,8 @@ func _travel_view() -> void:
 	var heading: String = HEADINGS[posmod(roundi(g.travel_heading / (PI / 4.0)), 8)]
 	var label := ("快航" if g.cruising else "航行") + " · " + heading
 	_type(x + 72, y + 33, label, 19, GOLD, 106, 0, true)
-	_type(x + 182, y + 33, "已航 %.2f 海里" % g.travel_miles, 16, DIM, 124)
-	_type(x + 310, y + 33, "余程 %.2f 海里" % g.travel_target, 16, WHITE, 140, 2)
+	_type(x + 182, y + 33, "累计 %.2f 海里" % g.travel_miles, 16, DIM, 124)
+	_type(x + 310, y + 33, "本段余 %.2f 海里" % g.travel_target, 16, WHITE, 140, 2)
 	var start := Vector2(x + 72, y + 51)
 	var end := Vector2(x + 450, y + 51)
 	var marker := start.lerp(end, clampf(g.travel_progress, 0.0, 1.0))
@@ -474,7 +474,7 @@ func _sail_or_guide(area: Rect2, ready: bool, port: bool) -> void:
 		_button(
 			"step",
 			area,
-			"继续航行" if port else "航 行",
+			"继续航行" if port else "航行  空格",
 			ready,
 			"quiet" if port else "action",
 			17 if port else 20
@@ -603,15 +603,17 @@ func _harbour() -> void:
 	_type(1269, 896, "阿澜的口信", 22, INK, 179, 0, true)
 	_button("npc1", Rect2(1462, 862, 86, 40), "问路", true, "chosen", 17)
 	_line(1269, 908, 279)
-	_type(1269, 942, g.story.objective(), 18, Gear.BRONZE, 280)
+	var note: String = "东行六里，可到灯塔港卸货" if v.runs == 0 else g.story.objective()
+	_type(1269, 942, note, 18, Gear.BRONZE, 280)
 
 
 func _port_prompt(planned: bool) -> String:
 	if planned:
 		var bonus: String = "  ·  商会补给 +2" if g.bonus() else ""
-		return "首段航程 %.2f 海里" % g.remaining() + bonus
+		var plan := "首段向%s %.2f 海里" % [g.planned_heading(), g.remaining()]
+		return plan + ("  ·  点圈内改线" if g.tool == 0 else "") + bonus
 	if g.tool == 0:
-		return "点虚线圈内定向，或先选一位船员。"
+		return "船棋是起点，点虚线圈内选目标。"
 	return g.message
 
 
@@ -740,7 +742,9 @@ func _planning() -> void:
 	if not ready and g.tool == 0:
 		hint = "点虚线圈内定航向，再出港。"
 	_wrap(1200, 797, hint, 18, FOAM, 337)
-	_button("begin", Rect2(1200, 851, 337, 76), "扬帆出港" if ready else "待定航向", ready, "action", 25)
+	_button(
+		"begin", Rect2(1200, 851, 337, 76), "扬帆出港   空格" if ready else "待定航向", ready, "action", 25
+	)
 
 
 func _crews() -> void:

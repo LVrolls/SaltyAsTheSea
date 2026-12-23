@@ -117,7 +117,12 @@ func _watch(h) -> void:
 	h._line(1226, 670, 288, LINE)
 	var report: String = g.story.sight
 	if report.is_empty():
-		report = "红叉是上次的目标。打出测绘牌，可以再添一条线索。"
+		if g.story.pending and g.chart.contains(g.chart.last_target):
+			report = "红叉是上次的目标。打出测绘牌，可以再添一条线索。"
+		elif not g.chart.route.is_empty() and g.chart.contains(g.chart.route[-1]):
+			report = "红圈是本段目标。收尺后点图改航线。"
+		else:
+			report = "打出测绘牌，可以再添一条线索。"
 	h._wrap(1228, 701, report, 18, TINT[1], 286)
 	h._type(1226, 804, "从「题注」起量时，记得反推方位。", 17, SEPIA, 290, 1, true)
 

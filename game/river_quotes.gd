@@ -123,6 +123,13 @@ static func spare(r) -> Dictionary:
 		if not row.high or unpromised(r, row.good) > 0:
 			continue
 		var i := Market.GOODS.find(row.good)
+		# Even when this good is wanted, a spare promised to the other
+		# consignee will not be available at the quick-sale counter.
+		var other: Dictionary = r.bills[1 - r.express]
+		if not other.done and r.route.arrival + r.distance(r.dest, other.to) <= other.time:
+			var promised: int = o.need.get(row.good, 0) + other.need.get(row.good, 0)
+			if s.cargo[row.good] < promised:
+				continue
 		if local[i].can_buy and row.sell > local[i].buy:
 			return {"index": i, "good": row.good, "buy": local[i].buy, "sell": row.sell}
 	return {}

@@ -175,7 +175,8 @@ static func draw(h, r) -> void:
 			"quiet",
 			18
 		)
-	h._button("rule_ink", Rect2(77, 860, 156, 61), "画直线", ready and not r._inked, "paper", 20)
+	var ink_label := "青线已落墨" if r._inked else "画直线"
+	h._button("rule_ink", Rect2(77, 860, 156, 61), ink_label, ready and not r._inked, "paper", 20)
 	h._button(
 		"rule_circle", Rect2(246, 860, 162, 61), "以 A 画圆", ready and not r._circled, "paper", 20
 	)

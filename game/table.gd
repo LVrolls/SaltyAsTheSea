@@ -386,24 +386,24 @@ func _helm_help() -> void:
 	if can_restore_course():
 		tip = "点图定向，或右键撤销挪船"
 	elif story.pending and v.food > 0:
-		tip = "红叉是目标，点图摆船"
+		tip = "红叉是旧目标，点图摆船"
 	elif can_coast():
 		tip = "按 F 弃牌快航，或先出牌"
 	elif v.ap == 2 and v.food > 0 and not chart.route.is_empty():
 		for i in [2, 0, 1, 3]:
 			if v.can_play(i) and v.cards[i].cost > 0:
-				tip = "可按 %d 出「%s」" % [i + 1, v.cards[i].title]
+				tip = "可按 %d %s，再按空格" % [i + 1, v.cards[i].title]
 				break
 	_brief_hint(tip)
 
 
-func set_view(value: bool) -> void:
+func set_view(value: bool, animated := true) -> void:
 	_drag = -1
 	if not chart.draft.is_empty():
 		_finish_stroke()
 	_right_down = false
 	hidden_ui = false
-	desk.set_focus(value)
+	desk.set_focus(value, animated)
 	hud.clear_hover()
 	sound.play("draw")
 	_refresh(false)
@@ -1703,7 +1703,7 @@ func act(id: String) -> void:
 			story.sight = ""
 			action_result = ""
 			story.note("第 %d 航次 · %s自白帆港出发" % [v.runs, Story.HULLS[story.ship]])
-			message = "打出一张消耗行动点的牌，然后航行。"
+			message = "可按 3 捞起浮箱。航行不耗行动点。"
 			if desk.focused:
 				set_view(false)
 			sound.play("sail")

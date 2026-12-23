@@ -300,6 +300,8 @@ static func hint(h) -> void:
 					. get(h._prop, "")
 				)
 	if copy.is_empty():
+		if not h.g.story.inland():
+			_course_key(h)
 		return
 	# All tips live in the narrow margin above the chart, never atop a waypoint.
 	var width: float = h.BOOK.get_string_size(copy, 0, -1, 18).x + 56.
@@ -309,3 +311,35 @@ static func hint(h) -> void:
 	h._center(r, copy, 18, WHITE, true)
 	for side in [-1, 1]:
 		h._diamond(r.get_center() + Vector2((width * .5 - 15) * side, 0), 4, GOLD)
+
+
+# A temporary key above the first chart, in the same recess as the tool hints.
+# Never cover the captain's marks, or put anything on the printable sheet.
+static func _course_key(h) -> void:
+	var copy: String = h.g.Flow.chart_key(h.g)
+	if copy.is_empty():
+		return
+	var width: float = h.BOOK.get_string_size(copy, 0, -1, 20).x + 86.
+	var r := Rect2(800 - width * .5, 154, width, 40)
+	h._box(Rect2(r.position + Vector2(1, 4), r.size), SHADE, Color.TRANSPARENT, 5)
+	h._box(r, BRONZE, INK, 5, 2)
+	h._box(r.grow(-3), Color("efce8d"), GOLD, 3)
+	h.tabletop._wash(h, r.grow(-4), Color("fff6c581"), Color("ac5d2533"))
+	for side in [-1, 1]:
+		h.tabletop._bolt(h, r.get_center() + Vector2((width * .5 - 14) * side, 0))
+	var p := r.position + Vector2(40, 20)
+	if h.g.story.pending:
+		for side in [-1, 1]:
+			var arm := Vector2(10 * side, 9)
+			h.draw_line(p - arm, p + arm, RED, 3.3, true)
+	elif h.g.chart.route.is_empty():
+		for i in 10:
+			h.draw_arc(p, 11., i * TAU / 10., (i + .68) * TAU / 10., 4, TEAL, 2.2, true)
+	else:
+		_circle(h, p, 8., WHITE)
+		h.draw_arc(p, 8., 0., TAU, 24, RED, 2.5, true)
+		_circle(h, p, 3., RED)
+		for i in 4:
+			var v := Vector2.from_angle(i * PI / 2.)
+			h.draw_line(p + v * 9., p + v * 13., RED, 2., true)
+	h._type(r.position.x + 60, r.position.y + 27, copy, 20, INK, width - 86, 1, true)

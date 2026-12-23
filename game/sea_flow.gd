@@ -7,7 +7,13 @@ static func next(g) -> String:
 	if not g.nav.port.is_empty():
 		return _port(g)
 	if g.story.pending:
-		return "红叉是目标 · 点图摆船" if g.tool == 7 else "切回摆船，再点海图"
+		if g.tool != 7:
+			return "切回摆船，再点海图"
+		if g.chart.last_target.is_finite() and not g.chart.contains(g.chart.last_target):
+			return "按空格找回上段目标"
+		if g.desk.focused or _opening(g):
+			return "点估计船位，再点下个目标"
+		return "红叉是旧目标 · 点图摆船"
 	if g.chart.route.is_empty():
 		if g.tool == 1:
 			return "从船棋出发，拖画航线"
@@ -15,6 +21,25 @@ static func next(g) -> String:
 			return "切回定向，在圈内选目标"
 		return "点虚线圈内，选下个目标"
 	return _hand(g)
+
+
+static func _opening(g) -> bool:
+	return g.v.phase == "sailing" and g.v.runs == 1 and g.v.turn <= 4 and g.v.food > 0
+
+
+## This key describes the player's drawing. It never consults the navigator.
+static func chart_key(g) -> String:
+	if not _opening(g):
+		return ""
+	if g.story.pending and g.tool == 7 and g.chart.contains(g.chart.last_target):
+		return "上段目标  ·  看水流和岸影，点图摆船"
+	if g.tool != 0:
+		return ""
+	if g.chart.route.is_empty():
+		return "以船棋为起点  ·  点圈内定向" if g.chart.contains(g.chart.marker) else ""
+	if not g.chart.contains(g.chart.route[-1]):
+		return ""
+	return "本段目标  ·  向%s %s 海里  ·  点圈内改线" % [g.planned_heading(), String.num(g.remaining(), 2)]
 
 
 static func _port(g) -> String:
@@ -32,16 +57,14 @@ static func _port(g) -> String:
 static func _hand(g) -> String:
 	var v = g.v
 	if g.can_coast():
-		return "出牌，或弃牌快航"
+		return "出牌后按空格，或弃牌快航"
 	if v.ap == 2:
-		if v.event_key == "start":
-			return "按 3「捞起浮箱」"
-		return "先打出一张耗行动点的牌"
+		return "花行动点出牌后，空格航行"
 	if v.food == 1:
 		return "仅剩一份补给，尽快靠港"
-	if v.ap == 0:
+	if v.ap == 0 or v.event_key == "start":
 		return "向%s航行 · 不耗行动点" % g.planned_heading()
-	return "向%s %.1f 海里 · 补给 −1" % [g.planned_heading(), g.remaining()]
+	return "向%s %s 海里 · 补给 −1" % [g.planned_heading(), String.num(g.remaining(), 2)]
 
 
 static func card_reason(v, index: int) -> String:

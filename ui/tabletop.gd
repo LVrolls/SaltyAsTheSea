@@ -203,6 +203,8 @@ func _observation(h, both: bool) -> void:
 		if not both:
 			return
 	var note: String = h.g.action_result if h.g.action_result != "" else h.v.event_text
+	if h.v.event_key == "start" and h.v.ap == 2 and h.g.action_result == "":
+		note = "可按 3 捞起浮箱，得一份货物"
 	h._type(15, 135 if both else 124, note.trim_suffix("。"), 17, INK, 283, 1)
 
 
@@ -218,8 +220,7 @@ func _scale(h) -> void:
 		h._line(x, 162, 30, BRASS)
 	h._box(Rect2(65, 144, 24, 21), DAWN, INK, 3)
 	h._center(Rect2(65, 144, 24, 21), "R", 16, TEAL, true)
-	var tip := "量距  ·  点海图摆船" if h.g.story.pending else "量距  ·  航后摆船"
-	h._type(96, 161, tip, 17, CREAM, 158, 0, true)
+	h._type(96, 161, "量距  ·  辨方位", 17, CREAM, 158, 0, true)
 
 
 func _prompt(h, ready: bool, coast: bool) -> String:

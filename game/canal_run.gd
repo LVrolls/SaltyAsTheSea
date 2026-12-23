@@ -2,6 +2,8 @@ extends RefCounted
 ## The dispatch book, cargo and bargains are persistent. The paper and
 ## the little ship moving between wharves are a disposable view of that book.
 const Sheet = preload("res://game/waterways.gd")
+const Afternoon = preload("res://game/river_afternoon.gd")
+const Connection = preload("res://game/river_connection.gd")
 const Quotes = preload("res://game/river_quotes.gd")
 const Face = preload("res://ui/canal_case.gd")
 const Freight = preload("res://game/freight.gd")
@@ -36,6 +38,8 @@ var grabbed := -1
 var pointer := Vector2.ZERO
 var dest := -1
 var fair_draft := {}
+var afternoon := {}
+var together := {}
 var bid_quotes: Array[Dictionary] = []
 var bills: Array[Dictionary] = []
 var charter := {}
@@ -138,11 +142,12 @@ func _arrive(persist := true) -> void:
 func _sync_desk() -> void:
 	stop = rules.current(state)
 	bills = Market.orders(state)
+	afternoon = Afternoon.sheet(self)
 	bid_quotes = Quotes.auction(state)
 	supplies.clear()
 	local_lots.clear()
 	for order in bills:
-		var lot := _supply(order)
+		var lot := Connection.supply(state, order)
 		supplies.append(lot)
 		local_lots.append(_alongside(order, lot))
 	if stocking >= 0 and (stocking >= supplies.size() or supplies[stocking].get("at", -1) != dest):
@@ -202,6 +207,7 @@ func _sync_desk() -> void:
 
 func _chart() -> void:
 	route = Freight.trip(state, dest)
+	together = Connection.offer(self)
 	sheet.chart(rules.places(state), state.step, stop.chapter, dest, badges)
 	_g.desk.redraw()
 
@@ -290,29 +296,8 @@ func _dock(persist: bool) -> void:
 
 # Quote once, from live remaining stock. Both paper copies must name the
 # same supplier, quantity and amount as the button the captain presses.
-func _supply(o: Dictionary) -> Dictionary:
-	if o.missing.is_empty() or o.late:
-		return {}
-	var here: int = state.step % 10
-	var stops: Array = o.sources.duplicate()
-	if here in stops:
-		stops.erase(here)
-		stops.push_front(here)
-	else:
-		stops.append(here)
-	for at in 10:
-		if at not in stops:
-			stops.append(at)
-	for at in stops:
-		var lot := Freight.bundle(state, o, at)
-		if lot:
-			lot.at = at
-			return lot
-	return {}
-
-
 func distance(a: int, b: int) -> int:
-	return Sheet.cost(state.river.leaf, a, b, state.river.net.reverse)
+	return Sheet.cost(state.river.leaf, a, b, state.river.get("net", {}).get("reverse", false))
 
 
 # The named supplier remains the free route preview. A second, priced
@@ -588,6 +573,31 @@ func _bid_route(i: int) -> void:
 		notice = "%s收%s%d件，共%d文。靠岸再卖。" % [q.place, q.good, q.count, q.total]
 
 
+func _afternoon(id: String) -> void:
+	if not afternoon or Afternoon.sheet(self) != afternoon:
+		return
+	var news: Dictionary = afternoon.news
+	var lot: Dictionary = afternoon.sale
+	if id == "last_call" and news and dest < 0:
+		if news.at != state.step % 10:
+			_select(news.at)
+		else:
+			action(news.kind)
+	elif id == "last_trade" and lot and dest < 0:
+		_select(lot.at)
+	elif lot and lot.cost:
+		if id == "last_join%d" % lot.index and news.get("at", -1) == lot.at and dest < 0:
+			_select(lot.at)
+		elif id != "last_buy%d" % lot.index or dest != lot.at:
+			return
+		for _i in lot.n:
+			rules.dispatch(state, "buy%d" % lot.index)
+		notice = "%s%d装船，花了%d文。" % [lot.good, lot.n, lot.cost]
+		_sync_desk()
+		_refresh(true)
+		_g.sound.play("coin")
+
+
 func _sell_spares(id: String) -> void:
 	var q := Quotes.sale(self)
 	if not q or id != "quay_sale%d" % q.index:
@@ -664,7 +674,10 @@ func _pick(i: int) -> void:
 					page = "landing"
 				_refresh()
 		"landing", "market":
-			_order(i)
+			if page == "landing" and afternoon and dest < 0 and i in [0, 1]:
+				_afternoon("last_call" if i == 0 else "last_trade")
+			else:
+				_order(i)
 
 
 func _network(pending := false) -> void:
@@ -812,7 +825,18 @@ func action(id: String) -> void:
 		_fair()
 	elif id.begins_with("quay_sale") and page == "landing" and dest == -1:
 		_sell_spares(id)
-	elif id.begins_with("ship_extra") and page == "landing":
+	elif id.begins_with("last_") and page == "landing":
+		_afternoon(id)
+	elif id.begins_with("pack_next_") and page == "landing":
+		var offer := Connection.offer(self)
+		if offer and offer == together and id == offer.id:
+			for i in offer.items:
+				rules.dispatch(state, "buy%d" % i)
+			notice = "%s留给「%s」，不用再去%s。" % [offer.label, offer.title, place(offer.skip)]
+			_sync_desk()
+			_refresh(true)
+			_g.sound.play("coin")
+	elif id.begins_with("ship_extra") and page == "landing" and together.is_empty():
 		var offer := Quotes.spare(self)
 		if offer and id == "ship_extra%d" % offer.index:
 			_commit("buy%d" % offer.index)
