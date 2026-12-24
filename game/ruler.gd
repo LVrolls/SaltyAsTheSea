@@ -11,6 +11,7 @@ const SIGHT := Vector2(3, 0)
 const NAMES := ["北", "东北", "东", "东南", "南", "西南", "西", "西北"]
 var a := Vector2.INF
 var b := Vector2.INF
+var sight_line := {}
 var slips := preload("res://ui/pilot_slips.gd").new()
 var practice := false
 var lesson := 0
@@ -88,6 +89,7 @@ func close() -> void:
 		_g.chart.show()
 	dividers.clear()
 	slips.ticket = {}
+	sight_line = {}
 	_sheet = null
 	_g.modal = ""
 	# Return the paper and its picking plane together. The very next
@@ -118,6 +120,7 @@ func _exercise(number: int) -> void:
 
 
 func reset() -> void:
+	sight_line = {}
 	span = 0.
 	_pick_crossing = false
 	a = Vector2.INF
@@ -152,6 +155,10 @@ func heading(reverse := false) -> String:
 
 
 func _show() -> void:
+	# Lift the miniature while transferring a lookout bearing. A short
+	# half-mile span otherwise fits entirely beneath the hull and sails.
+	if not practice:
+		_g.desk.boat.visible = sight_line.is_empty() and _sheet.contains(_sheet.marker)
 	if valid_pair():
 		_instrument.lay(
 			_g.desk._on_table(_sheet.pixel(a)), _g.desk._on_table(_sheet.pixel(b)), miles()
@@ -172,7 +179,11 @@ func _needle(where: Vector2, label: String, tint: Color) -> void:
 	if valid_pair():
 		var along: Vector2 = (b - a).normalized()
 		shift = along.orthogonal() * 22 + along * (10 if label == "B" else -10)
-	if _sheet.marker.is_finite() and where.distance_to(_sheet.marker) < .15:
+	if sight_line and label == "A" and not sight_line.reverse:
+		_tracing.draw_arc(p, 11., 0, TAU, 40, PAPER, 4., true)
+		_tracing.draw_arc(p, 11., 0, TAU, 40, tint, 1.8, true)
+		shift *= 1.3
+	elif not sight_line and _sheet.marker.is_finite() and where.distance_to(_sheet.marker) < .15:
 		# Leave the seal visible even when the pin lies under the hull.
 		_tracing.draw_arc(p, 37, 0, TAU, 64, PAPER, 5., true)
 		_tracing.draw_arc(p, 37, 0, TAU, 64, tint, 2.6, true)
@@ -287,8 +298,9 @@ func _at(screen: Vector2) -> Vector2:
 	return p
 
 
-func _start_at(point: Vector2) -> void:
+func _start_at(point: Vector2, lead := {}) -> void:
 	reset()
+	sight_line = lead
 	a = point
 	_show()
 

@@ -2,6 +2,7 @@ extends RefCounted
 ## The ocean atlas never supplies a ship position here. Region 0 and region 7
 ## are the two piers. Each departure renews a market, not a captain's chart.
 const Water = preload("res://game/waterways.gd")
+const Forecast = preload("res://game/river_forecast.gd")
 const Market = preload("res://game/canal_market.gd")
 const Guests = preload("res://game/passengers.gd")
 const VALUE := 15
@@ -156,7 +157,7 @@ static func plan(s: Dictionary, leaf: int) -> String:
 
 
 static func boarding(s: Dictionary) -> bool:
-	return s.step < 80 and s.river.net.at_start and s.river.net.guest.is_empty()
+	return Guests.taking_fares(s)
 
 
 static func board(s: Dictionary, i: int) -> String:
@@ -214,7 +215,7 @@ static func options(m, s: Dictionary) -> Array[Dictionary]:
 	for i in 8:
 		var future := _future(s, i)
 		var order := Market.orders(future)[0]
-		var bid := estimate(future, order)
+		var forecast := Forecast.quote(m, s, i, endpoint(s), earns_seal(s)) if i in allowed else {}
 		var items := PackedStringArray()
 		for good in order.need:
 			items.append("%s%d" % [good, order.need[good]])
@@ -233,10 +234,12 @@ static func options(m, s: Dictionary) -> Array[Dictionary]:
 				"guest": guest,
 				"fare": fare,
 				"direct": direct,
-				"bid": "花%d文 · 赚%d文 · %d刻" % [bid.cost, bid.profit, bid.time],
+				"forecast": forecast,
 				"place": m.STOPS[i * 10 + int(n.reverse) * 9][1],
 				"detour": n.path.size() > 1 and i != endpoint(s),
-				"order": "%s · %d文" % [" ".join(items), order.pay],
+				"order": "%s · 收%d文" % [" ".join(items), order.pay],
+				"goods": " ".join(items),
+				"pay": order.pay,
 				"outlook": Market.outlook(s, i, n.reverse, n.lap),
 				"tale": TALES[i],
 				"gain": "船印已领" if i in n.seals else "新船印 · 可抵%d文" % VALUE

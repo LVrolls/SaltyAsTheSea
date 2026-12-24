@@ -803,7 +803,15 @@ func _sailing() -> void:
 	_type(1200, 711, CREW[g.crew], 19, DIM, 121, 0, true)
 	_tab("decks", Rect2(1300, 679, 106, 47), "牌匣  D", Color("77452b"), 17)
 	_tab("stores", Rect2(1414, 679, 122, 47), "交易  E", Color("21615c"), 17)
-	_wrap(1200, 767, _advice(), 18, GOLD, 337)
+	var lead: Dictionary = g.ruler.slips.sight_line(g)
+	if lead:
+		var tip := "只挪船棋" if lead.reverse else "落笔不改航线"
+		_button(
+			"measure_card", Rect2(1200, 734, 337, 41), lead.label + "  ·  " + tip, true, "paper", 18
+		)
+		_type(1200, 806, _advice(), 18, GOLD, 337)
+	else:
+		_wrap(1200, 767, _advice(), 18, GOLD, 337)
 	if g.nav.port != "":
 		_button(
 			"dock",

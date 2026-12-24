@@ -210,6 +210,20 @@ func _observation(h, both: bool) -> void:
 
 func _scale(h) -> void:
 	# Printed scale, inside the original deck face. The strip doubles as a handle for the ruler.
+	var lead: Dictionary = h.g.ruler.slips.sight_line(h.g)
+	if lead:
+		var inset := Rect2(14, 137, 285, 31)
+		var hot: bool = h.hover == "measure_card"
+		h._box(Rect2(14, 140, 285, 32), COPPER, INK, 5, 2)
+		if hot:
+			inset.position.y -= 2
+		h._box(inset, Color("ffda92") if hot else Color("edb664"), INK, 5, 2)
+		_wash(h, inset.grow(-3), Color("ffe4a575"), Color("8e350c60"))
+		h._box(inset.grow(-3), Color.TRANSPARENT, CREAM if hot else BRASS, 3, 1)
+		for x in [29., 284.]:
+			_bolt(h, Vector2(x, inset.get_center().y))
+		h._center(inset.grow_individual(-24, 0, -24, 0), lead.label, 19, INK, true)
+		return
 	h._box(
 		Rect2(14, 140, 285, 29), TEAL.lightened(.16) if h.hover == "measure_card" else TEAL, INK, 3
 	)

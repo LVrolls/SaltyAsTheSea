@@ -263,6 +263,10 @@ static func hint(h) -> void:
 	var key: String = h.hover
 	var copy := ""
 	match key:
+		"measure_card":
+			var lead: Dictionary = h.g.ruler.slips.sight_line(h.g)
+			if lead:
+				copy = "从你的题注起量，亲手摆船" if lead.reverse else "从船棋起量，落笔不改航线"
 		"measure":
 			copy = "在海图上量距、画弧"
 			if h.g.story.inland():

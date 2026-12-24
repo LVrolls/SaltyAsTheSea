@@ -8,7 +8,7 @@ const Letters = preload("res://game/canal_letters.gd")
 const Charters = preload("res://game/charters.gd")
 const Routes = preload("res://game/river_routes.gd")
 const BELLS := Water.BELLS
-const NIGHT := 4
+const NIGHT := Water.NIGHT
 
 
 static func _reach(s: Dictionary, leaf: int) -> void:
@@ -296,23 +296,5 @@ static func ledger_name(id: String) -> String:
 	return "开账"
 
 
-# The manifest is a convenience for the exact same posted prices and stock.
-# Distant suppliers can recommend a quay, but cannot debit the player.
 static func bundle(s: Dictionary, order: Dictionary, at := -1) -> Dictionary:
-	if order.done or order.late or order.missing.is_empty():
-		return {}
-	var items: Array[int] = []
-	var captions := PackedStringArray()
-	var price := 0
-	var quotes := Market.market(s, at)
-	for i in quotes.size():
-		var row: Dictionary = quotes[i]
-		var n := mini(order.missing.get(row.good, 0), row.stock)
-		if n > 0:
-			for unit in n:
-				items.append(i)
-			captions.append("%s%d" % [row.good, n])
-			price += row.buy * n
-	if not items:
-		return {}
-	return {"cost": price, "items": items, "label": " ".join(captions)}
+	return Market.bundle(s, order, at)

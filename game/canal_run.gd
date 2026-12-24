@@ -220,7 +220,9 @@ func place(i: int) -> String:
 	if i == 10:
 		if state.river.leaf == Routes.endpoint(state):
 			return "芦灯村船埠" if sheet.reverse else "白帆港船坞"
-		return Canal.CHAPTERS[next_region] if next_region >= 0 else "选商路"
+		if next_region < 0:
+			return "选商路"
+		return Canal.STOPS[next_region * 10 + (9 if sheet.reverse else 0)][1]
 	return Canal.STOPS[state.river.leaf * 10 + i][1]
 
 
@@ -294,8 +296,6 @@ func _dock(persist: bool) -> void:
 	_arrive(persist)
 
 
-# Quote once, from live remaining stock. Both paper copies must name the
-# same supplier, quantity and amount as the button the captain presses.
 func distance(a: int, b: int) -> int:
 	return Sheet.cost(state.river.leaf, a, b, state.river.get("net", {}).get("reverse", false))
 
@@ -349,6 +349,11 @@ func _order(i: int, local := false) -> void:
 	var o: Dictionary = bills[i]
 	if o.done or state.river.clock + distance(state.step % 10, o.to) > o.time:
 		return
+	var reason := hold_advice(i)
+	if reason:
+		notice = reason
+		_refresh()
+		return
 	if o.available:
 		var id := "fulfil%d" % i
 		if _commit(id) and page == "market":
@@ -358,11 +363,7 @@ func _order(i: int, local := false) -> void:
 		_select(o.to, i)
 		return
 	if space_needed(o) > Market.capacity(state):
-		notice = (
-			"客人占了一格，送客后再备货。"
-			if guest and load_size(o) > Market.capacity(state)
-			else "舱位不足。按 E 卖掉多余的货。"
-		)
+		notice = "舱位不足。按 E 卖掉多余的货。"
 		page = "market"
 		_refresh()
 		return
@@ -390,6 +391,32 @@ func _order(i: int, local := false) -> void:
 		_select(supplies[i].at, -1, i)
 	else:
 		_select(here)
+
+
+# The other manifest may free a place, but goods needed by both
+# customers must be replaced. Never tell a through passenger to disembark.
+func hold_advice(i: int) -> String:
+	var bill: Dictionary = bills[i]
+	var room := Market.capacity(state)
+	if bill.done or space_needed(bill) <= room:
+		return ""
+	if guest and load_size(bill) > room:
+		if guest.through:
+			return "需%d格 · %s占舱到终点" % [load_size(bill), guest.name]
+		return "先送%s下船  ·  客票 P" % guest.name
+	var other: Dictionary = bills[1 - i]
+	if (
+		other.done
+		or other.missing
+		or state.river.clock + distance(state.step % 10, other.to) > other.time
+	):
+		return ""
+	var needed := 0
+	for good in Market.GOODS:
+		needed += maxi(state.cargo[good] - other.need.get(good, 0), bill.need.get(good, 0))
+	if needed > room:
+		return ""
+	return "先交第%d单  ·  空出%d格" % [2 - i, load_size(other)]
 
 
 func load_size(o: Dictionary) -> int:
@@ -663,7 +690,7 @@ func _pick(i: int) -> void:
 			if can_board and i < 2:
 				_passenger("board%d" % i)
 			elif i == 0:
-				_passenger("visit")
+				_passenger("guest_route" if guest.get("call", {}) else "visit")
 		"work":
 			_answer(i)
 			_refresh()
@@ -721,6 +748,12 @@ func _passenger(id: String) -> void:
 			_before_ticket = page
 			page = "manifest"
 			_refresh()
+	elif id == "guest_route" and page == "manifest" and guest.get("call", {}):
+		if express >= 0 and dest == guest.quay:
+			page = "landing"
+			_refresh()
+		else:
+			_select(guest.quay)
 	elif id == "visit" and guest.get("ready", false):
 		if _commit("visit"):
 			page = "landing"
@@ -755,7 +788,7 @@ func _routing(id: String) -> void:
 			_back()
 		else:
 			_network()
-	elif id in ["manifest", "visit", "board0", "board1"]:
+	elif id in ["manifest", "guest_route", "visit", "board0", "board1"]:
 		_passenger(id)
 	elif page == "network":
 		if id == "set_region":
@@ -805,7 +838,19 @@ func action(id: String) -> void:
 	elif id in ["back", "canal_close"]:
 		_back()
 	elif (
-		id in ["network", "manifest", "visit", "board0", "board1", "heirloom", "set_region"]
+		(
+			id
+			in [
+				"network",
+				"manifest",
+				"guest_route",
+				"visit",
+				"board0",
+				"board1",
+				"heirloom",
+				"set_region"
+			]
+		)
 		or id.match("scroll?")
 		or id.begins_with("region")
 	):

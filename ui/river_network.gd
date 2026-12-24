@@ -13,7 +13,7 @@ const BROWN := Color("502c17")
 const SHEET := Rect2(74, 147, 1452, 649)
 
 # A reach sits astride its channel. Its painting extends above the name, its
-# opening order below. Leave the southwest corner free for the rolled sea chart.
+# two-bill result below. Leave the southwest corner free for the rolled sea chart.
 const BERTHS := [
 	Vector2(222, 492),
 	Vector2(808, 269),
@@ -259,7 +259,7 @@ static func _heading(h, net: Dictionary, end: int, pick: int) -> void:
 	h._type(1279, 252, "点地名选下一站" if pick >= 0 else "本趟最后一站", 20, RED, 176, 2)
 	if pick >= 0:
 		h._type(1305, 283, "←   →  换线", 18, TEAL, 150, 2)
-	for item in [[684, "9c6738", "横渡可多停一站"], [715, "367975", "返程可另选航路"]]:
+	for item in [[684, "9c6738", "横渡多跑一段"], [715, "367975", "直航剩一段"]]:
 		var y: int = item[0]
 		var sample := PackedVector2Array(
 			[Vector2(1245, y + 4), Vector2(1262, y - 3), Vector2(1282, y + 2)]
@@ -269,7 +269,7 @@ static func _heading(h, net: Dictionary, end: int, pick: int) -> void:
 		h.draw_polyline(sample, Color(item[1]), 6., true)
 		h._type(1294, y + 8, item[2], 20, INK, 170, 0, true)
 	h._line(1252, 734, 188, BRASS)
-	h._type(1236, 760, "下段首单按空舱估算", 20, RED, 220, 1, true)
+	h._type(1224, 760, "两单净收 · 出闸余时", 20, RED, 240, 1, true)
 
 
 static func _bake() -> void:
@@ -412,7 +412,14 @@ static func _reach(
 		h._box(Rect2(-13, -13, 26, 26), Color.TRANSPARENT, RED, 1)
 		h._type(-13, 8, "访", 20, RED, 26, 1, true)
 		h.draw_set_transform(Vector2.ZERO)
-	var caption: String = row.order if row.open else ("已过" if passed else "下趟可选")
+	var caption := "已过" if passed else "下趟可选"
+	if row.open:
+		var f: Dictionary = row.forecast
+		if f.blocked:
+			caption = f.blocked
+		else:
+			var left := "余%d刻" % f.free if f.free >= 0 else "晚%d刻" % -f.free
+			caption = "+%d文  ·  %s" % [f.gain, left]
 	if here:
 		caption = quay
 	if i in [0, 7]:
@@ -425,7 +432,7 @@ static func _reach(
 		h._center(tag, caption, 20, RED if pick or here else INK, true)
 	else:
 		h._type(
-			center.x - 112, center.y + 47, caption, 20, RED if pick or here else INK, 224, 1, true
+			center.x - 108, center.y + 47, caption, 21, RED if pick or here else INK, 216, 1, true
 		)
 
 
@@ -459,7 +466,7 @@ static func _passage(s: Dictionary, pick: int, row: Dictionary) -> String:
 	var rider: Dictionary = n.guest
 	if rider.is_empty():
 		if row.fare:
-			return "%s%d文 · 直达%d文" % [row.guest, row.fare, row.direct]
+			return "%s%d文，直达只付%d文" % [row.guest, row.fare, row.direct]
 		return row.guest if row.guest else "无"
 	var ticket := Guests.prompt(s)
 	if rider.visited or ticket.action == "":
@@ -485,7 +492,7 @@ static func _ticket(h, r, here: int, end: int, pick: int) -> void:
 	h._slip(note)
 	h._box(Rect2(48, 827, 326, 142), TEAL, BRASS, 4, 2)
 	h._box(Rect2(54, 833, 314, 130), Color.TRANSPARENT, Color("e3b87490"), 3)
-	var tag := "横渡" if row.detour else ("直达" if pick == end else "下一站")
+	var tag := "横渡" if row.detour else ("末段" if pick == end else "支流")
 	var label: String = "白帆港船坞" if end == 7 else "芦灯村"
 	if not final_gate:
 		label = row.name
@@ -510,18 +517,41 @@ static func _ticket(h, r, here: int, end: int, pick: int) -> void:
 		1
 	)
 	if not final_gate:
-		_entry(h, 402, 868, "行情", row.outlook, 296)
-		_entry(h, 785, 868, "下段首单", row.bid, 234)
-		h._line(403, 889, 686)
-		_entry(h, 402, 927, "沿途", row.tale, 296)
-		if guest or row.guest:
-			_entry(h, 785, 927, "船客", _passage(r.state, pick, row), 234)
+		var f: Dictionary = row.forecast
+		var cargo: String = row.order
+		if not f.blocked:
+			cargo = "%s   补%d文  收%d文" % [row.goods, f.first, row.pay]
+		var heading := "船资"
+		var sum := ""
+		if f.blocked:
+			heading = "舱位"
+			sum = f.blocked + " · " + f.reason
+		elif f.short:
+			heading = "本钱"
+			sum = "照单备货还差%d文" % f.short
+		elif f.capital < 0:
+			sum = f.reason
 		else:
-			_entry(h, 785, 927, "竞拍", _auction_terms(r.state, pick), 234)
+			sum = "预计%d / 300文" % f.capital
+			if f.capital >= 300:
+				sum = "约%d文 · 够买船" % f.capital
+		_entry(h, 402, 860, "首单", cargo, 285)
+		_entry(h, 778, 860, heading, sum, 236)
+		h._line(403, 874, 686)
+		_entry(h, 402, 906, "行情", row.outlook, 285)
+		if guest or row.guest:
+			_entry(h, 778, 906, "船客", _passage(r.state, pick, row), 236)
+		else:
+			_entry(h, 778, 906, "竞拍", _auction_terms(r.state, pick), 236)
+		_entry(h, 402, 951, "沿途", row.tale, 285)
+		var trip := "再跑一段到船坞" if pick == end else "再跑两段到船坞"
+		if guest or row.guest:
+			trip = "余一段 · 客钱另算" if pick == end else "余两段 · 客钱另算"
+		_entry(h, 778, 951, "照单", trip, 236)
 	else:
 		h._type(408, 879, "本趟最后一站，办完手里的货再过闸。", 25, INK, 656, 0, true)
 		h._type(408, 933, "先回码头，出闸后未交的货单作废。", 21, RED, 650)
-	var confirm := "定好路线  ·  回码头" if not r.route_pending else "定好路线  ·  预览过闸"
+	var confirm := "定下商路，回码头" if not r.route_pending else "选%s · 看航线" % row.place
 	if final_gate:
 		confirm = "查看到港航线" if end == 7 else "查看回村航线"
 	h._button("set_region", Rect2(1113, 834, 418, 62), confirm + "   空格", true, "action", 22)
@@ -529,7 +559,7 @@ static func _ticket(h, r, here: int, end: int, pick: int) -> void:
 		h._button(
 			"manifest",
 			Rect2(1113, 907, 200, 51),
-			"查看船客  P" if guest else "捎客  P",
+			"看客票  P" if guest or r.state.river.net.at_start else "看闸口客票  P",
 			true,
 			"chosen",
 			20
@@ -540,10 +570,9 @@ static func _ticket(h, r, here: int, end: int, pick: int) -> void:
 
 
 static func _entry(h, x: int, y: int, tag: String, text: String, width: int) -> void:
-	var extra := 31 if tag == "下段首单" else 0
-	h._box(Rect2(x, y - 26, 59 + extra, 35), RED if tag in ["下段首单", "船客"] else TEAL, BRASS, 2)
-	h._type(x + 3, y, tag, 19, PAPER, 53 + extra, 1, true)
-	h._type(x + 72 + extra, y, text, 21, INK, width - extra, 0, true)
+	h._box(Rect2(x, y - 26, 59, 35), RED if tag in ["船资", "舱位", "船客", "本钱"] else TEAL, BRASS, 2)
+	h._type(x + 3, y, tag, 19, PAPER, 53, 1, true)
+	h._type(x + 72, y, text, 21, INK, width, 0, true)
 
 
 static func _paint(h, p: Vector2, i: int, active: bool) -> void:

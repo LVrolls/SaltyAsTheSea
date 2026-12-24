@@ -2,6 +2,7 @@ extends RefCounted
 ## Two regulars at either end. A rider sets aside a berth until the
 ## captain puts them ashore or the route reaches its opposite terminus.
 const Market = preload("res://game/canal_market.gd")
+const Forecast = preload("res://game/river_forecast.gd")
 const Water = preload("res://game/waterways.gd")
 const CROSS := [0, 2, 1, 4, 3, 6, 5, 7]
 const CHAPTERS = (
@@ -115,7 +116,27 @@ static func _quote(net: Dictionary, id: int) -> Dictionary:
 	}
 
 
-# The route picker may preview today's fares before loading or unloading.
+# Show incompatible commissions before selling the captain a ticket.
+static func room_warning(s: Dictionary, ticket: Dictionary) -> String:
+	var net: Dictionary = s.river.net
+	var sample := {
+		"step": ticket.leaf * 10,
+		"seed": s.seed,
+		"paid": false,
+		"cargo": s.cargo,
+		"river": {"net": net, "leaf": ticket.leaf, "clock": 0}
+	}
+	var room := Market.capacity(s) - 1
+	Market.init(sample)
+	for o in Market.orders(sample):
+		var size := 0
+		for count in o.need.values():
+			size += count
+		if size > room:
+			return "「%s」需%d格 · %s" % [o.title, size, "客随船到终点" if ticket.through else "需先送客"]
+	return ""
+
+
 static func offers(s: Dictionary) -> Array[Dictionary]:
 	var choices: Array[Dictionary] = []
 	var net: Dictionary = s.get("river", {}).get("net", {})
@@ -127,18 +148,25 @@ static func offers(s: Dictionary) -> Array[Dictionary]:
 	return choices
 
 
+# At the first lock the two regulars get a second chance to catch a
+# working boat. Never reopen the book on another reach of the same trip.
+static func taking_fares(s: Dictionary) -> bool:
+	var r: Dictionary = s.get("river", {})
+	var net: Dictionary = r.get("net", {})
+	if net.is_empty() or s.paid or net.guest or net.path.size() != 1 or s.step >= 80:
+		return false
+	var origin := 7 if net.reverse else 0
+	if r.leaf != origin or s.step / 10 != origin or net.path[0] != origin:
+		return false
+	if net.get("at_start", true):
+		return s.step == (79 if net.reverse else 0) and r.clock == 0
+	return r.clock > 0 and r.get("market", {}).get("paid", []).size() == 2
+
+
 static func board(s: Dictionary, i: int) -> String:
-	var net: Dictionary = s.get("river", {}).get("net", {})
-	if net.is_empty() or s.paid or i not in [0, 1] or net.guest:
+	if i not in [0, 1] or not taking_fares(s):
 		return ""
-	var start := 79 if net.reverse else 0
-	if (
-		not net.get("at_start", true)
-		or s.step != start
-		or s.river.clock != 0
-		or net.path.size() != 1
-	):
-		return ""
+	var net: Dictionary = s.river.net
 	if _used(s) >= Market.capacity(s):
 		return ""
 	var id := i + (2 if net.reverse else 0)
@@ -193,6 +221,37 @@ static func _can_call(s: Dictionary, ticket: Dictionary) -> bool:
 	return s.river.clock + cost <= Water.BELLS
 
 
+# This slip only measures a call. Boarding, choosing the landing,
+# casting off and helping the guest remain separate actions.
+static func _call(s: Dictionary, ticket: Dictionary) -> Dictionary:
+	var r: Dictionary = s.river
+	var here: int = s.step % 10
+	var at: int = ticket.quay
+	var leg := Water.cost(r.leaf, here, at, r.net.reverse)
+	var arrival: int = r.clock + leg
+	var after := arrival + Water.cost(r.leaf, at, 10, r.net.reverse)
+	var hint := "第%d刻到 · 靠岸按 P" % arrival
+	var bills := Market.orders(s)
+	for i in bills.size():
+		var bill: Dictionary = bills[i]
+		if bill.done or bill.late:
+			continue
+		var direct := Forecast.order_time(s, i)
+		if direct < 0:
+			continue
+		var via := Forecast.order_time(s, i, at, not RIDERS[ticket.id].has("arrival"))
+		if via < 0:
+			hint = "先去会误「%s」" % bill.title
+		elif via <= direct:
+			hint = "与「%s」顺路 · 不多走" % bill.title
+		else:
+			hint = "先去多走%d刻 · 「%s」赶得上" % [via - direct, bill.title]
+		break
+	if after > Water.BELLS:
+		hint = "再出闸晚%d刻 · 夜航费最多%d文" % [after - Water.BELLS, (after - Water.BELLS) * Water.NIGHT]
+	return {"hint": hint, "leg": leg, "arrival": arrival}
+
+
 static func prompt(s: Dictionary) -> Dictionary:
 	var ticket: Dictionary = s.get("river", {}).get("net", {}).get("guest", {})
 	if ticket.is_empty() or s.paid:
@@ -222,6 +281,7 @@ static func prompt(s: Dictionary) -> Dictionary:
 		"name": ticket.name,
 		"text": line,
 		"action": action,
+		"call": _call(s, ticket) if action and not ready and s.river.leaf == ticket.leaf else {},
 		"ready": ready,
 		"fee": fare,
 		"through": rider.has("arrival") or action == "",

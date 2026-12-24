@@ -2,7 +2,6 @@ extends RefCounted
 ## The captain may buy a few pieces for a later bill now instead of
 ## calling at a second supplier. Forecast only what the paper buttons do.
 const Market = preload("res://game/canal_market.gd")
-const Freight = preload("res://game/freight.gd")
 const Water = preload("res://game/waterways.gd")
 
 
@@ -20,7 +19,7 @@ static func supply(state: Dictionary, o: Dictionary) -> Dictionary:
 		if at not in stops:
 			stops.append(at)
 	for at in stops:
-		var lot := Freight.bundle(state, o, at)
+		var lot := Market.bundle(state, o, at)
 		if lot:
 			lot.at = at
 			return lot
@@ -102,7 +101,7 @@ static func offer(r) -> Dictionary:
 		return {}
 	var base := _itinerary(s, [])
 	var next := _itinerary(s, items)
-	if not base or not next or next.arrival > second.time or next.arrival > Freight.BELLS:
+	if not base or not next or next.arrival > second.time or next.arrival > Water.BELLS:
 		return {}
 	var time: int = base.arrival - next.arrival
 	var saving: int = next.coins - base.coins

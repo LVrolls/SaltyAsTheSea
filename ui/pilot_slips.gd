@@ -27,11 +27,46 @@ func prepare(chart, in_port: bool, directions := {}) -> void:
 			index.append(mark)
 
 
+# Match only a name on the current lookout card with the captain's own
+# writing. Neither a reported distance nor an atlas point can set needle B.
+func sight_line(g) -> Dictionary:
+	if g.v.phase != "sailing" or g.nav.sightings.is_empty() or g.nav.port != "":
+		return {}
+	var seen: Dictionary = g.nav.sightings[0]
+	var place: String = seen.name
+	if (
+		place.is_empty()
+		or place == "白帆港"
+		or seen.type == "calm"
+		or not seen.clue.begins_with(place)
+		or g.nav.hint.get_slice(" · ", 1) != seen.clue
+	):
+		return {}
+	var origin := Vector2.INF
+	for mark in g.chart.marks:
+		if mark.name != place or not mark.get("caption", true):
+			continue
+		if origin.is_finite():
+			return {}
+		origin = mark.pos
+	if origin.is_finite():
+		if g.story.pending and g.chart.contains(origin):
+			return {"at": origin, "name": place, "reverse": true, "label": "从%s反推船位" % place}
+	elif not g.story.pending and g.chart.contains(g.chart.marker):
+		return {"at": g.chart.marker, "name": place, "reverse": false, "label": "量尺标注%s" % place}
+	return {}
+
+
 func turn(r, id: String) -> void:
 	if r.practice or r._held:
 		return
 	if id in TABS:
 		tab = TABS.find(id)
+	elif id == "pilot_sight" and tab == 1 and not ticket and not r.a.is_finite():
+		var lead := sight_line(r._g)
+		if not lead:
+			return
+		r._start_at(lead.at, lead)
 	elif id == "pilot_prev" and tab == 2 and page > 0:
 		page -= 1
 	elif id == "pilot_next" and tab == 2 and (page + 1) * 3 < index.size():
@@ -124,7 +159,17 @@ func _watch(h) -> void:
 		else:
 			report = "打出测绘牌，可以再添一条线索。"
 	h._wrap(1228, 701, report, 18, TINT[1], 286)
-	h._type(1226, 804, "从「题注」起量时，记得反推方位。", 17, SEPIA, 290, 1, true)
+	var r = g.ruler
+	var lead := sight_line(g) if not ticket and not r.a.is_finite() else {}
+	if lead:
+		if not lead.reverse:
+			h._type(1226, 752, "落笔不改航线", 17, SEPIA, 290, 1, true)
+		h._button("pilot_sight", Rect2(1224, 765, 292, 47), lead.label, true, "chosen", 19)
+	else:
+		var tip := "从「题注」起量时，记得反推方位。"
+		if r.sight_line:
+			tip = "B → A 是从船上看去的方位" if r.sight_line.reverse else "A → B 是从船上看去的方位"
+		h._type(1226, 804, tip, 17, SEPIA, 290, 1, true)
 
 
 func _origin(r, port: String) -> Vector2:

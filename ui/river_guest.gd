@@ -122,8 +122,12 @@ static func draw(h, r) -> void:
 		hint = _aboard(h, s, r.guest)
 	elif r.can_board:
 		var tickets := Guests.offers(s)
+		if not net.at_start:
+			hint = "头两单已交清，闸口还有人等船。捎客占一格，选好再开船。"
 		for i in tickets.size():
-			_offer(h, tickets[i], i, net.reverse, free > 0)
+			var ticket: Dictionary = tickets[i]
+			ticket.warning = Guests.room_warning(s, ticket)
+			_offer(h, ticket, i, net.reverse, free > 0)
 		if free < 1:
 			hint = "货舱满了。到集市卖掉一件货，就能腾出座儿。"
 	else:
@@ -217,6 +221,8 @@ static func _offer(h, ticket: Dictionary, i: int, reverse: bool, enabled: bool) 
 		true
 	)
 	h._wrap(x + 44, 578, ticket.terms.replace("文。", "文。\n"), 23, INK, 549)
+	if ticket.warning:
+		h._type(x + 42, 646, ticket.warning, 20, SEAL, 553, 0, true)
 	_tear(h, x, 665, 637)
 	var label := "%d    请%s上船" % [i + 1, ticket.name] if enabled else "舱满了"
 	h._button("board%d" % i, Rect2(x + 42, 699, 553, 75), label, enabled, "action", 24)
@@ -252,6 +258,16 @@ static func _aboard(h, s: Dictionary, guest: Dictionary) -> String:
 	_tear(h, 186, 667, 1228)
 	if guest.ready:
 		h._button("visit", Rect2(647, 692, 710, 76), "1    " + guest.action, true, "action", 24)
+	elif guest.get("call", {}):
+		hint = guest.call.hint + "。看航线不走钟，空格才开船。"
+		h._button(
+			"guest_route",
+			Rect2(647, 692, 710, 76),
+			"1    看去%s的航线   ·   %d 刻" % [at, guest.call.leg],
+			true,
+			"chosen",
+			24
+		)
 	else:
 		var status: String = "靠岸后  ·  " + guest.action
 		if finished:

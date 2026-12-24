@@ -5,6 +5,7 @@ extends "res://game/canal_sheet.gd"
 ## either direction takes the same time and doesn't stop at intervening towns.
 const OUTLET := 10
 const BELLS := 12
+const NIGHT := 4
 const REACHES := [
 	# The fish market and the rice boats skirt opposite sides of an island.
 	[

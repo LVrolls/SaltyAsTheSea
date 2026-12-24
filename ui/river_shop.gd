@@ -377,7 +377,9 @@ static func _order(h, r, i: int, o: Dictionary, places: Array, planned: String) 
 			label = "已赶不上"
 			active = false
 		elif r.space_needed(o) > Market.capacity(s):
-			label = "先送客" if r.guest and r.load_size(o) > Market.capacity(s) else "先腾舱"
+			label = r.hold_advice(i)
+			if not label:
+				label = "先腾舱"
 			active = false
 		elif lot:
 			if lot.at != s.step % 10:

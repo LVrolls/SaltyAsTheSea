@@ -119,6 +119,13 @@ static func draw(h, r) -> void:
 		cue = "本课完成，看看阿澜留下的批注。" if r.lesson < 2 else "三课完成！收尺回桌，到自己的图上试试吧。"
 	elif r.reply != "":
 		cue = r.reply
+	elif r.sight_line:
+		if r.locked():
+			cue = "拖动 B 微调，确定后把船棋放到 B。" if r.sight_line.reverse else "拖动 B 微调，写下地名。落笔不改航线。"
+		elif r.sight_line.reverse:
+			cue = "A 是你标的%s。从这里倒着量，B 是估计船位。" % r.sight_line.name
+		else:
+			cue = "A 是估计船位。选尺长、点罗盘，或直接点出%s。" % r.sight_line.name
 	elif r.locked():
 		cue = "拖动 B 针微调，点别处重测，右键清空。"
 	elif r.a.is_finite():
@@ -197,9 +204,25 @@ static func draw(h, r) -> void:
 		else:
 			h._button("rule_trial", Rect2(809, 860, 285, 61), "核对 B 点", ready, "action", 22)
 	else:
-		h._button("rule_label", Rect2(577, 860, 156, 61), "给 B 写题注", ready, "paper", 18)
+		var naming: bool = r.sight_line and not r.sight_line.reverse
+		var title_b := "记下%s" % r.sight_line.name if naming else "给 B 写题注"
+		h._button(
+			"rule_label",
+			Rect2(577, 860, 156, 61),
+			title_b,
+			ready,
+			"action" if naming else "paper",
+			18
+		)
 		h._button("rule_stamp", Rect2(743, 860, 137, 61), "给 B 盖章", ready, "chosen", 18)
 		if h.v.phase == "sailing":
-			h._button("rule_place", Rect2(890, 860, 204, 61), "把船棋放到 B", ready, "action", 19)
+			h._button(
+				"rule_place",
+				Rect2(890, 860, 204, 61),
+				"把船棋放到 B",
+				ready,
+				"paper" if naming else "action",
+				19
+			)
 		else:
 			h._type(890, 898, "手稿跨航次保留", 17, h.FOAM, 204, 1)

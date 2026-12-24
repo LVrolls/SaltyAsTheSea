@@ -1483,6 +1483,8 @@ func act(id: String) -> void:
 		return
 	if id in ["measure", "measure_card", "rule_lesson"]:
 		ruler.open(id == "rule_lesson")
+		if id == "measure_card" and modal == "measure":
+			ruler.action("pilot_sight")
 		return
 	if modal == "" and v.phase == "sailing":
 		if id == "restore_course":
